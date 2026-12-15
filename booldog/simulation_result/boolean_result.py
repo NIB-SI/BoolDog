@@ -195,12 +195,12 @@ class BooleanStateSpace():
         return f"BooleanStateSpace(network={self.network}, state_space={self.state_space})"
 
 class BooleanSimulationResult():
-    """Class to contain the result of a Boolean (synchronous) simulation:
+    """Class to contain the result of a Boolean simulation:
     the explored state transition graph together with the initial state(s)
     it was generated from. Returned by
     :py:meth:`~booldog.boolean.boolean.BooleanNetworkMixin.boolean_simulation`."""
 
-    def __init__(self, network, stg, initial_states):
+    def __init__(self, network, stg, initial_states, update="synchronous"):
         # TODO copy RN so that edits to original do not affect this object
         '''
         Parameters
@@ -215,6 +215,9 @@ class BooleanSimulationResult():
         initial_states : list of str or None
             The initial state(s) the state transition graph was generated
             from, in the same string encoding as the ``stg`` node labels.
+        update : str, optional
+            The update scheme used to generate the state transition graph.
+            Default ``"synchronous"``.
         '''
         self.network = network
         '''BoolDogModel : the Boolean network the simulation was run on.'''
@@ -226,6 +229,10 @@ class BooleanSimulationResult():
         self.initial_states = initial_states
         '''list of str or None : the initial state(s) used to generate the
         state transition graph.'''
+
+        self.update = update
+        '''str : the update scheme used to generate the state transition
+        graph.'''
 
     def plot_stg(self, file=None, booldog_style=True, plot_nodes=None, use_names=True, num_characters=5):
         '''Plot the state transition graph.
@@ -440,6 +447,9 @@ class BooleanSimulationResult():
             given but is not a member of `self.initial_states`, or if
             `initial_state` is `None` and `self.initial_states` does not
             contain exactly one state.
+        NotImplementedError
+            If the simulation did not use synchronous updates, since states
+            can then have several successors.
         ImportError
             If ``py4cytoscape`` and/or ``Pillow`` are not installed.
 
@@ -447,7 +457,7 @@ class BooleanSimulationResult():
         -----
         The animated trajectory is built by repeatedly following the first
         successor of each state in `self.stg` starting from `initial_state`;
-        it is intended for deterministic (e.g. synchronous) trajectories.
+        it is only available for synchronous simulations.
 
         Do not interact with Cytoscape while the networks are being rendered, as
         this will interfere with the selection and colouring of nodes.
@@ -465,6 +475,11 @@ class BooleanSimulationResult():
             raise ValueError(
                 'You need to pass a file name for at least one of `gif` or `mp4`'
             )
+
+        if self.update != "synchronous":
+            raise NotImplementedError(
+                f'Animations are only available for synchronous simulations, '
+                f'this simulation used {self.update} updates.')
 
         require_optional("py4cytoscape", extra="cytoscape")
         require_optional("PIL.Image", package="pillow")

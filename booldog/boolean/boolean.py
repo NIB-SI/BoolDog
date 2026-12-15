@@ -26,6 +26,10 @@ from booldog.utils.decorators import validate_node_argument
 
 logger = logging.getLogger(__name__)
 
+UPDATE_SCHEMES = ("synchronous", "asynchronous", "mixed")
+'''tuple of str : Update schemes accepted by
+:py:meth:`BooleanNetworkMixin.boolean_simulation`.'''
+
 class BooleanNetworkMixin():
     '''Class for Boolean network functions.
 
@@ -194,7 +198,7 @@ class BooleanNetworkMixin():
         '''
         return BooleanStateSpace(self, ["1" * self.n])
 
-    def boolean_simulation(self, initial_states=None):
+    def boolean_simulation(self, initial_states=None, update="synchronous"):
         '''Compute a Boolean simulation (or state transition)
         from optional initial values.
 
@@ -204,18 +208,31 @@ class BooleanNetworkMixin():
             Initial states, see Notes for format. If not given, every state
             is treated as initial (the full state transition graph is
             built).
+        update : str, optional
+            The update scheme: ``"synchronous"`` (default, all nodes are
+            updated at the same time), ``"asynchronous"`` (one node is
+            updated at a time) or ``"mixed"`` (any number of nodes are
+            updated at a time).
 
         Returns
         -------
         BooleanSimulationResult
-            The (synchronous) state transition graph, together with the
-            standardised initial states.
+            The state transition graph, together with the standardised
+            initial states.
+
+        Raises
+        ------
+        ValueError
+            If `update` is not one of the schemes above.
 
         Notes
         ----------
-        This is a wrapper for pyboolnet.state_transition_graphs.primes2stg
-        with the update scheme fixed to ``"synchronous"``, and therefore
-        takes the same argument format for initial states.
+        This is a wrapper for pyboolnet.state_transition_graphs.primes2stg,
+        and therefore takes the same argument format for initial states.
+
+        With asynchronous and mixed updates, a state can have several
+        successors, so the state transition graph can be much larger. Giving
+        `initial_states` is recommended for all but small networks.
 
         **From pyboolnet documentation:**
 
@@ -237,17 +254,23 @@ class BooleanNetworkMixin():
                 init = "--1"
                 init = {"v3":1}
         '''
+        if update not in UPDATE_SCHEMES:
+            raise ValueError(
+                f"Unknown update scheme {update!r}, "
+                f"choose one of {', '.join(UPDATE_SCHEMES)}.")
+
         if initial_states is None:
-            stg = primes2stg(self.primes, "synchronous")
+            stg = primes2stg(self.primes, update)
         else:
 
             if isinstance(initial_states, BooleanStateSpace):
                 initial_states = initial_states.state_space
 
-            stg = primes2stg(self.primes, "synchronous", initial_states)
+            stg = primes2stg(self.primes, update, initial_states)
 
         return BooleanSimulationResult(
-            self, stg, self.standard_states_format(initial_states))
+            self, stg, self.standard_states_format(initial_states),
+            update=update)
 
     def standard_states_format(self, states):
         '''Convert a set of states, given in any of the formats accepted by
