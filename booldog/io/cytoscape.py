@@ -126,6 +126,6 @@ def booldog2cytoscape(model, as_logic_circuit=False, title=None,
         if not style in p4c.styles.get_visual_style_names():
             p4c.import_visual_styles(cytoscape_style_xml)
 
-        p4c.styles.set_visual_style(style, network=suid)
+    p4c.styles.set_visual_style(style, network=suid)
 
     return suid
