@@ -49,16 +49,16 @@ For installation, usage, and examples, see the documentation at
 ## Citation
 
 Bleker, C., Zagorščak, M., Blejec, A., Gruden, K. & Županič, A. BoolDog: integrated
-Boolean and semi-quantitative network modelling in Python. *bioRxiv*
-[10.64898/2026.03.16.711264](https://www.biorxiv.org/content/10.64898/2026.03.16.711264v1) (2026).
+Boolean and semi-quantitative network modelling in Python. *npj Syst Biol Appl*
+[10.1038/s41540-026-00857-2](https://doi.org/10.1038/s41540-026-00857-2) (2026).
 
 ```bibtex
 @article{bleker2026booldog,
   title   = {BoolDog: integrated Boolean and semi-quantitative network modelling in Python},
   author  = {Bleker, Carissa and Zagor{\v{s}}{\v{c}}ak, Maja and Blejec, Andrej and Gruden, Kristina and {\v{Z}}upani{\v{c}}, An{\v{z}}e},
-  journal = {bioRxiv},
+  journal = {npj Syst Biol Appl},
   year    = {2026},
-  doi     = {10.64898/2026.03.16.711264}
+  doi     = {10.1038/s41540-026-00857-2}
 }
 ```
 
