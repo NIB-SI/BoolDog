@@ -59,7 +59,7 @@ def parameter_to_array(parameter, graph_keys):
 
     Parameters
     ----------
-    parameter : array, int, float or dict
+    parameter : array, int, float, dict, str or BooleanStateSpace
         if array:
             make sure length is n
         if int or float:
@@ -67,6 +67,11 @@ def parameter_to_array(parameter, graph_keys):
         if dict:
             returns an array of length n with values set according to
             keys (nodes indexed by graph_keys), and the rest set to 'default' key
+        if str:
+            a Boolean state such as "0101", with one character per node in
+            index order
+        if BooleanStateSpace:
+            must contain exactly one state, defined for all nodes
 
     graph_keys : dict
         Mapping from node identifier to its (0-based) index in the
@@ -96,6 +101,9 @@ def parameter_to_array(parameter, graph_keys):
       *graph_keys* to map each key to its index); keys of *parameter*
       absent from *graph_keys* raise `KeyError`, and keys of *graph_keys*
       absent from *parameter* keep the all-ones/default value;
+    * if *parameter* is a ``str`` or `BooleanStateSpace`, the entries are
+      the 0/1 values of that state; `ValueError` is raised if it is not a
+      single, complete Boolean state;
     * for any other input -- including a `numpy.ndarray` whose length
       does *not* match ``len(graph_keys)`` -- a warning is logged and an
       all-ones array is returned, silently ignoring the supplied value.
@@ -104,6 +112,24 @@ def parameter_to_array(parameter, graph_keys):
     if isinstance(parameter, np.ndarray) and \
         (len(parameter) == len(graph_keys)):
         return parameter
+
+    if isinstance(parameter, str):
+        if len(parameter) != len(graph_keys) or set(parameter) - {"0", "1"}:
+            raise ValueError(
+                f"State '{parameter}' should be a string of "
+                f"{len(graph_keys)} characters, each '0' or '1'.")
+        return np.array([float(c) for c in parameter])
+
+    # BooleanStateSpace (not imported here, to avoid a circular import)
+    if hasattr(parameter, "state_space"):
+        if len(parameter.state_space) != 1:
+            raise ValueError(
+                "The Boolean state space should contain exactly one state, "
+                f"not {len(parameter.state_space)}.")
+        parameter = parameter.state_space[0]
+        missing = [key for key in graph_keys if key not in parameter]
+        if missing:
+            raise ValueError(f"The Boolean state is not defined for: {missing}.")
 
     parameter_array = np.ones(len(graph_keys))
 
@@ -118,7 +144,7 @@ def parameter_to_array(parameter, graph_keys):
                 continue
             parameter_array[graph_keys[key]] = value
     else:
-        logger.warning("'parameters' must be int, float, or dict.")
+        logger.warning("'parameters' must be int, float, dict, str or BooleanStateSpace.")
         parameter_array = parameter_array * 1
     return parameter_array
 

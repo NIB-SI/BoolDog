@@ -91,7 +91,7 @@ class ContinuousMixin:
         t_min, t_max : float, optional
             Interval of integration, simulation starts with `t=t_min` and
             integrates until it reaches `t=t_max`.
-        initial_state : float or int or array or dict, optional
+        initial_state : float, int, array, dict, str or BooleanStateSpace, optional
             Initial state of nodes. See :ref:`Notes <tagnotesis>` for
             description of format.
         ode_system : None or booldog.continuous.ode_factory.ODE, optional
@@ -162,7 +162,9 @@ class ContinuousMixin:
             with keys as node names and values for their initial state. In
             this case, if the initial state is not defined for all nodes, a
             `default` key with the default value should also be present in the
-            dict.
+            dict. A single Boolean state can be given as a string (e.g.
+            ``"0101"``, in the order of `node_ids`) or as a
+            `BooleanStateSpace` containing one state.
 
         Todo
         ----

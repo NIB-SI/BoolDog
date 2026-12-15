@@ -13,6 +13,7 @@ import numpy as np
 from examples import BooleanNetworkExamples
 from booldog import BoolDogModel
 from booldog.continuous.ode_factory import ode_factory, BooleCubeODE, SquadODE
+from booldog.simulation_result.boolean_result import BooleanStateSpace
 
 
 def _model():
@@ -375,6 +376,16 @@ class TestContinuousSimulation(unittest.TestCase):
         np.testing.assert_allclose(result.y[in_window, idx], 0.75, atol=1e-9)
         # released afterward: no longer pinned exactly to the forced value.
         self.assertFalse(np.isclose(result.y[-1, idx], 0.75, atol=1e-9))
+
+    def test_initial_state_boolean_state(self):
+        '''The initial state may be a Boolean state string or a one-state
+        BooleanStateSpace (#5).'''
+        state = "10" * len(self.model)
+        state = state[:len(self.model)]
+        for initial_state in (state, BooleanStateSpace(self.model, [state])):
+            result = self.model.continuous_simulation(
+                t_max=0.1, initial_state=initial_state, transform="boolecube")
+            np.testing.assert_array_equal(result.y[0], [int(c) for c in state])
 
     def test_single_node_event_as_dict_not_list(self):
         '''A single node_event may be passed as a bare dict instead of a
