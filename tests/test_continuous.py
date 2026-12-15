@@ -5,10 +5,12 @@ import itertools
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import matplotlib
 import matplotlib.pyplot
 import numpy as np
+from scipy.integrate import solve_ivp
 
 from examples import BooleanNetworkExamples
 from booldog import BoolDogModel
@@ -397,6 +399,15 @@ class TestContinuousSimulation(unittest.TestCase):
                 after = result.t > end + 0.1
                 self.assertFalse(
                     np.isclose(result.y[after, idx], 0.75, atol=1e-9).any())
+
+    def test_max_step(self):
+        '''max_step is passed on to the solver, default 0.01 (#23).'''
+        for kwargs, expected in [({}, 0.01), ({"max_step": 0.5}, 0.5)]:
+            with self.subTest(**kwargs):
+                solver = mock.Mock(side_effect=solve_ivp)
+                self.model.continuous_simulation(
+                    t_max=1, transform="boolecube", solver=solver, **kwargs)
+                self.assertEqual(solver.call_args.kwargs["max_step"], expected)
 
     def test_initial_state_boolean_state(self):
         '''The initial state may be a Boolean state string or a one-state

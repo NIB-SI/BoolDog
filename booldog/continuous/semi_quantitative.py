@@ -74,6 +74,7 @@ class ContinuousMixin:
                               initial_state=0,
                               ode_system=None,
                               solver=solve_ivp,
+                              max_step=0.01,
                               **kwargs):
         '''Run continuous semi-quantitative simulation.
 
@@ -102,6 +103,11 @@ class ContinuousMixin:
             signature (`fun`, `t_span`, `y0`, `events`, `args`,
             `max_step`, ...), called once per perturbation segment.
             Defaults to `scipy.integrate.solve_ivp` itself.
+        max_step : float, optional
+            Largest time step the solver may take. Default 0.01, which gives
+            smooth curves but many time-points. Larger values (up to
+            `numpy.inf`, no limit) are faster for long simulations or large
+            networks.
 
         Other Parameters
         ----------------
@@ -226,7 +232,7 @@ class ContinuousMixin:
                 y0=initial_state_array,
                 events=ode_system.event_function,
                 args=(event_t, ),
-                max_step=0.01,
+                max_step=max_step,
             )
 
             all_results.append(result)
