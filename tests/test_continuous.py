@@ -400,6 +400,52 @@ class TestContinuousSimulation(unittest.TestCase):
                 self.assertFalse(
                     np.isclose(result.y[after, idx], 0.75, atol=1e-9).any())
 
+    def _simulate_events(self, *events):
+        '''Simulate (time, duration, value) events on one node. Returns a
+        function giving the node's value at a time-point.'''
+        node = self.model.node_ids[0]
+        result = self.model.continuous_simulation(
+            t_min=0, t_max=9, initial_state=0, transform="boolecube",
+            node_events=[{"time": t, "node": node, "value": v, "duration": d}
+                         for t, d, v in events])
+        self.assertAlmostEqual(result.t[-1], 9)
+        y = result.y[:, self.model.index[node]]
+        return lambda t: np.interp(t, result.t, y)
+
+    def test_overlapping_node_events_most_recent_wins(self):
+        '''A new hold replaces an active one on the same node, which is
+        released when the new one ends (#33).'''
+        for first, second in [((1, 4, 0.8), (3, 4, 0.4)),   # partial
+                              ((1, 6, 0.8), (3, 2, 0.4)),   # nested
+                              ((1, 4, 0.8), (3, 2, 0.4)),   # same end
+                              ((1, 2, 0.8), (3, 2, 0.4))]:  # back-to-back
+            end = second[0] + second[1]
+            for events in [(first, second), (second, first)]:
+                with self.subTest(events=events):
+                    value = self._simulate_events(*events)
+                    for t in (1.1, 2.9):
+                        self.assertAlmostEqual(value(t), 0.8)
+                    for t in (3.1, end - 0.1):
+                        self.assertAlmostEqual(value(t), 0.4)
+                    self.assertNotAlmostEqual(value(end + 0.5), 0.4)
+
+    def test_point_event_during_hold_keeps_release_time(self):
+        value = self._simulate_events((1, 4, 0.8), (3, 0, 0.4))
+        self.assertAlmostEqual(value(2.9), 0.8)
+        self.assertAlmostEqual(value(4.9), 0.4)
+        self.assertNotAlmostEqual(value(5.5), 0.4)
+
+    def test_event_times_differing_by_rounding_error(self):
+        '''0.1 + 0.2 != 0.3: neither event may be skipped.'''
+        for events in [((0.1, 0.2, 0.8), (0.3, 1, 0.4)),
+                       ((0.7, 0.1, 0.8), (0.8, 1, 0.4))]:
+            with self.subTest(events=events):
+                value = self._simulate_events(*events)
+                start, duration, _ = events[1]
+                self.assertAlmostEqual(value(start + 0.1), 0.4)
+                self.assertAlmostEqual(value(start + duration - 0.1), 0.4)
+                self.assertNotAlmostEqual(value(start + duration + 0.5), 0.4)
+
     def test_max_step(self):
         '''max_step is passed on to the solver, default 0.01 (#23).'''
         for kwargs, expected in [({}, 0.01), ({"max_step": 0.5}, 0.5)]:
