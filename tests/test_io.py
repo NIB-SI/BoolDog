@@ -1,7 +1,10 @@
 '''
 Test Boolean network read/write functions.
 '''
+import os
+import re
 import sys
+import tempfile
 import unittest
 
 import networkx as nx
@@ -39,6 +42,28 @@ class TestBoolDogModelFrom(unittest.TestCase):
     def test_from_sbmlqual(self):
         bn = BoolDogModel.from_sbmlqual(BooleanNetworkExamples.SBMLQUAL_FILE)
         self.assertDictEqual(bn.primes, BooleanNetworkExamples.PRIMES)
+
+    def test_from_sbmlqual_missing_threshold(self):
+        '''thresholdLevel is optional; if missing it means 1, without a
+        warning per input (#21). Other thresholds still warn.'''
+        with open(BooleanNetworkExamples.SBMLQUAL_FILE, encoding="utf-8") as f:
+            sbml = f.read()
+        pattern = r'\s(\w+:)?thresholdLevel="\d+"'
+        self.assertRegex(sbml, pattern)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = os.path.join(tmp_dir, "model.xml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(re.sub(pattern, "", sbml))
+            with self.assertNoLogs("booldog.io.sbml", level="WARNING"):
+                bn = BoolDogModel.from_sbmlqual(path)
+            self.assertDictEqual(bn.primes, BooleanNetworkExamples.PRIMES)
+
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(re.sub(r'thresholdLevel="\d+"', 'thresholdLevel="2"',
+                               sbml))
+            with self.assertLogs("booldog.io.sbml", level="WARNING") as logs:
+                BoolDogModel.from_sbmlqual(path)
+            self.assertIn("Threshold '2'", logs.output[0])
 
     def test_from_tabularqual(self):
         bn = BoolDogModel.from_tabularqual(
