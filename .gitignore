@@ -9,6 +9,13 @@ __pycache__/
 # install
 *.egg-info
 
+# package builds
+/build/
+/dist/
+
+# copied by the docs build
+/docs/source/tutorials/files/
+
 # Jupyter notebooks
 .ipynb_checkpoints
 
