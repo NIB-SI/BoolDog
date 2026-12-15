@@ -6,10 +6,10 @@ represent/plot subsets of the Boolean state space (:class:`BooleanStateSpace`).
 '''
 
 import contextlib
-import importlib
 import logging
 import tempfile
 import time
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -22,19 +22,13 @@ from pyboolnet.state_transition_graphs import stg2image
 
 # path to style files
 from booldog.resources import cytoscape_style_xml
+from booldog.utils.optional import import_optional, require_optional
 
-try:
-    import py4cytoscape as p4c
+p4c = import_optional("py4cytoscape")
+if p4c is not None:
     from booldog.utils import cytoscape_utils
-    _CYTOSCAPE_AVAILABLE = True
-except ImportError as e:
-    _CYTOSCAPE_AVAILABLE = False
 
-try:
-    from PIL import Image
-    _PILLOW_AVALIBLE = True
-except ImportError as e:
-    _PILLOW_AVALIBLE = False
+Image = import_optional("PIL.Image")
 
 logger = logging.getLogger(__name__)
 
@@ -280,8 +274,7 @@ class BooleanSimulationResult():
 
         '''
 
-        if booldog_style and (importlib.util.find_spec('pygraphviz')
-                              is not None):
+        if booldog_style and (find_spec('pygraphviz') is not None):
 
             if plot_nodes is None:
                 plot_nodes = list(self.network.node_ids)
@@ -473,16 +466,8 @@ class BooleanSimulationResult():
                 'You need to pass a file name for at least one of `gif` or `mp4`'
             )
 
-        if not (_CYTOSCAPE_AVAILABLE and _PILLOW_AVALIBLE):
-            # TODO: Exception should be split per library, leaving it for now
-            raise ImportError(
-                'py4cytoscape (https://py4cytoscape.readthedocs.io/) '
-                'is needed to interact with Cytoscape. '
-                'We suggest you install it using pip. '
-                '\n\n'
-                'Pillow (PIL) (https://python-pillow.org/) '
-                'is needed to generate GIFs. '
-                'We suggest you install it using pip. ')
+        require_optional("py4cytoscape", extra="cytoscape")
+        require_optional("PIL.Image", package="pillow")
 
         if initial_state is None:
             if len(self.initial_states) != 1:

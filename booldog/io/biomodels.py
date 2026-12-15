@@ -4,7 +4,8 @@
 import logging
 import re
 from pathlib import Path
-import requests
+
+from booldog.utils.optional import require_optional
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +124,7 @@ def fetch_model_info(model_id):
         Model info/metadata as a dictionary, parsed directly from the JSON
         response of BioModels' ``GET /{model_id}?format=json`` endpoint.
     '''
+    requests = require_optional("requests", extra="biomodels")
     response = requests.get(f"{BIOMODELS_BASE_URL}/{model_id}?format=json", timeout=30)
     return response.json()
 
@@ -163,6 +165,7 @@ def _download(model_id, filename=None, local_file=None):
     if filename is not None:
         download_url += f"?filename={filename}"
 
+    requests = require_optional("requests", extra="biomodels")
     response = requests.get(download_url, timeout=30)
 
     if not response.ok:

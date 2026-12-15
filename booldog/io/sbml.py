@@ -18,15 +18,13 @@ import re
 import logging
 from pathlib import Path
 
-try:
-    import libsbml
-    from libsbml import SBMLReader, SBMLNamespaces, SBMLDocument
-    _SBML_AVAILABLE = True
-except ImportError as e:
-    _SBML_AVAILABLE = False
-
 from booldog.utils.boolean_normal_forms import functions2mindnf
 from booldog.classes import BoolDogNode, BoolDogModelInfo
+from booldog.utils.optional import import_optional, require_optional
+
+libsbml = import_optional("libsbml")
+if libsbml is not None:
+    from libsbml import SBMLReader, SBMLNamespaces, SBMLDocument
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +84,7 @@ class SBMLQualReader:
 
     def __init__(self, file):
 
-        if not _SBML_AVAILABLE:
-            raise ImportError("libsbml is not available.")
+        require_optional("libsbml", extra="sbml")
         self.file = file
         '''str or path-like: Path to the SBML-qual file, as given at
         construction.'''
@@ -921,11 +918,7 @@ def read_sbmlqual(file):
 
 
     '''
-    if not _SBML_AVAILABLE:
-        raise ImportError(
-            'libsbml (https://sbml.org/software/libsbml/libsbml-docs/api/python/) '
-            'is needed to read models in SBML format. '
-            'We suggest you install it using pip. ')
+    require_optional("libsbml", extra="sbml")
 
     reader = SBMLQualReader(file)
     nodes = []
@@ -990,12 +983,7 @@ def write_sbmlqual(model, outfile, **kwargs):
     # attribute, and have an option to use them to create the sbml -qual
     # transitions, instead of using the bnet/primes DNF
 
-    if _SBML_AVAILABLE:
-        writer = SBMLQualWriter(model)
-        writer.write(outfile, **kwargs)
-        return
+    require_optional("libsbml", extra="sbml")
 
-    raise ImportError(
-        'libsbml (https://sbml.org/software/libsbml/libsbml-docs/api/python/) '
-        'is needed to write models to SBML format. '
-        'We suggest you install it using pip. ')
+    writer = SBMLQualWriter(model)
+    writer.write(outfile, **kwargs)
