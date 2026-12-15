@@ -26,3 +26,6 @@ htmlcov/
 
 # benchmarks: third-party model files are fetched on demand, not redistributed
 benchmarks/data/
+
+# py4cytoscape logs
+logs/
