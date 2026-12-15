@@ -235,7 +235,7 @@ class TransitionParser:
         inputs: dict
             Dictionary mapping each input's id to a dict of its species
             information: ``"id"``, ``"species"`` (qualitative species id),
-            ``"sign"``, ``"threshold"`` (int, or None if unset in the SBML
+            ``"sign"``, ``"threshold"`` (int; 1 if unset in the SBML
             file), and ``"transition_effect"``.
         outputs: list
             List of dicts (one per transition output), each with keys
@@ -267,7 +267,8 @@ class TransitionParser:
                 "sign":
                 sp.getSign(),
                 "threshold":
-                None if sp.getThresholdLevel() == SBML_INT_MAX else
+                # optional in SBML-qual; in a Boolean model it can only mean 1
+                1 if sp.getThresholdLevel() == SBML_INT_MAX else
                 sp.getThresholdLevel(),
                 "transition_effect":
                 sp.getTransitionEffect()
@@ -456,7 +457,7 @@ class MathMLParser:
         -------
         str or int
             For a leaf node: the species id (str) if it names a species in
-            `all_species`; the referenced input's threshold (int or None)
+            `all_species`; the referenced input's threshold (int)
             if it names a key in `inputs`; or the node's integer value
             (int) if it is an integer literal. For an internal node: the
             bnet-format string built by :meth:`_handle_operator` from its

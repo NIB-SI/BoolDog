@@ -74,6 +74,7 @@ class ContinuousMixin:
                               initial_state=0,
                               ode_system=None,
                               solver=solve_ivp,
+                              max_step=0.01,
                               **kwargs):
         '''Run continuous semi-quantitative simulation.
 
@@ -85,13 +86,12 @@ class ContinuousMixin:
             one-element list. See :ref:`Notes <tagnotesne>` for
             description of event definitions.
         edge_events :  None or list of dict, optional
-            Disrupt connections #TODO not implemented. Currently only
-            stored on the returned result object; has no effect on the
-            simulation itself.
+            Disrupt connections. Not implemented yet: a non-empty value
+            raises `NotImplementedError`.
         t_min, t_max : float, optional
             Interval of integration, simulation starts with `t=t_min` and
             integrates until it reaches `t=t_max`.
-        initial_state : float or int or array or dict, optional
+        initial_state : float, int, array, dict, str or BooleanStateSpace, optional
             Initial state of nodes. See :ref:`Notes <tagnotesis>` for
             description of format.
         ode_system : None or booldog.continuous.ode_factory.ODE, optional
@@ -102,6 +102,11 @@ class ContinuousMixin:
             signature (`fun`, `t_span`, `y0`, `events`, `args`,
             `max_step`, ...), called once per perturbation segment.
             Defaults to `scipy.integrate.solve_ivp` itself.
+        max_step : float, optional
+            Largest time step the solver may take. Default 0.01, which gives
+            smooth curves but many time-points. Larger values (up to
+            `numpy.inf`, no limit) are faster for long simulations or large
+            networks.
 
         Other Parameters
         ----------------
@@ -144,6 +149,13 @@ class ContinuousMixin:
             - `duration`: (optional) duration for which the node is fixed \
             if longer than 0, (i.e. not a point perturbation)
 
+            If a node is perturbed with a duration while it is already
+            fixed, the most recent perturbation replaces the earlier one,
+            and the node is released when the most recent one ends. A point
+            perturbation of a fixed node changes its value, but not when it
+            is released. If several events perturb the same node at the same
+            time, the last one listed is used.
+
             Example - at timepoint 10, node X is set to 0.25 for 5 time-steps.
             and at timepoint 12, node Y and X are set to 1 for 0
             timesteps::
@@ -162,7 +174,9 @@ class ContinuousMixin:
             with keys as node names and values for their initial state. In
             this case, if the initial state is not defined for all nodes, a
             `default` key with the default value should also be present in the
-            dict.
+            dict. A single Boolean state can be given as a string (e.g.
+            ``"0101"``, in the order of `node_ids`) or as a
+            `BooleanStateSpace` containing one state.
 
         Todo
         ----
@@ -170,6 +184,9 @@ class ContinuousMixin:
         - describe export format.
 
         '''
+
+        if edge_events:
+            raise NotImplementedError("edge_events are not implemented yet.")
 
         if ode_system is None:
             # fetch the system of eqn
@@ -189,73 +206,73 @@ class ContinuousMixin:
 
         initial_state_array = parameter_to_array(initial_state, self.index)
 
-        # 1. copy node_events to new dict
-        # 2. set a duration for all node_events
-        # 3. add end of each perturbation as an event
-        #    (so that dx/dt of the node can be reset)
-        events_d = defaultdict(lambda: defaultdict(dict))
+        # Per time-point: the perturbations starting (node -> event number)
+        # and the event numbers of the perturbations ending.
+        events_d = defaultdict(lambda: {"start": {}, "end": []})
 
-        for node_event in node_events:
-
-            this_time_and_node = {
-                "reset": False,
-                "duration": 0,
-                "value": node_event["value"]
-            }
-            if ("duration" in node_event) and (node_event["duration"] > 0):
-                this_time_and_node["duration"] = node_event["duration"]
-
-                perturb_end = int(node_event['time'] + node_event["duration"])
-                events_d[perturb_end][node_event['node']]["reset"] = True
-
-            events_d[node_event['time']][
-                node_event['node']] = this_time_and_node
+        for i, node_event in enumerate(node_events):
+            events_d[node_event["time"]]["start"][node_event["node"]] = i
+            if node_event.get("duration", 0) > 0:
+                perturb_end = node_event["time"] + node_event["duration"]
+                events_d[perturb_end]["end"].append(i)
 
         # add a last event to get to end of simulation i.o.t. avoid using `while True`
         # # https://stackoverflow.com/a/50703835/4996681
-        events_d[t_max] = {}
-        off_nodes = set()
+        events_d[t_max] = {"start": {}, "end": []}
+
+        # nodes currently held constant -> number of the event holding them
+        held = {}
         logger.info("Status: Start")
         for event_t in sorted(events_d.keys()):
 
-            result = solver(
-                fun=ode_system.dxdt,
-                t_span=(t_min, t_max),
-                y0=initial_state_array,
-                events=ode_system.event_function,
-                args=(event_t, ),
-                max_step=0.01,
-            )
+            # Times that should be equal can differ by a rounding error (e.g.
+            # 0.1 + 0.2 and 0.3). The solver would step over such an event, so
+            # apply it without integrating.
+            if not (all_results and np.isclose(event_t, t_min, rtol=1e-12,
+                                               atol=1e-12)):
+                result = solver(
+                    fun=ode_system.dxdt,
+                    t_span=(t_min, t_max),
+                    y0=initial_state_array,
+                    events=ode_system.event_function,
+                    args=(event_t, ),
+                    max_step=max_step,
+                )
 
-            all_results.append(result)
-            current_t = result.t[-1]
+                all_results.append(result)
+                current_t = result.t[-1]
 
-            if (result.status == 0) or (current_t == t_max):
-                logger.info("Status: End")
-                break
+                if (result.status == 0) or (current_t == t_max):
+                    logger.info("Status: End")
+                    break
 
-            s = f"Status: Event at {current_t}:\n"
+                t_min = current_t
+                initial_state_array = result.y[:, -1].copy()
 
-            t_min = current_t
-            initial_state_array = result.y[:, -1].copy()
-            for node, perturb in events_d[event_t].items():
-                if perturb["reset"]:
-                    # ending a perturbation (put back dx/dt of this node)
+            s = f"Status: Event at {t_min}:\n"
+
+            previously_held = set(held)
+
+            # End perturbations first, so that a new one can start on the same
+            # node. Skip those that were replaced by a more recent one.
+            for i in events_d[event_t]["end"]:
+                node = node_events[i]["node"]
+                if held.get(node) == i:
+                    del held[node]
                     s += f"        {node} -> released\n"
-                    off_nodes.remove(self.index[node])
-                    ode_system.update(off_nodes=off_nodes)
 
-                else:
-                    # starting a perturbation
-                    initial_state_array[self.index[node]] = perturb['value']
+            for node, i in events_d[event_t]["start"].items():
+                value = node_events[i]["value"]
+                duration = node_events[i].get("duration", 0)
+                initial_state_array[self.index[node]] = value
+                if duration > 0:
+                    held[node] = i
+                s += f"{node:>10} -> {value:.2f} (duration {duration:g})\n"
 
-                    s += f"{node:>10} -> {perturb['value']:.2f} "\
-                         f"(duration {perturb['duration']:2d})\n"
-
-                    if perturb['duration'] > 0:
-                        # dt/dt of this node should be 0 for "duration"
-                        off_nodes.add(self.index[node])
-                        ode_system.update(off_nodes=off_nodes)
+            if set(held) != previously_held:
+                # dx/dt of held nodes is 0
+                ode_system.update(
+                    off_nodes={self.index[node] for node in held})
             logger.info(s)
 
         combined_t = np.concatenate([result.t for result in all_results])

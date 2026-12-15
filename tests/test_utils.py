@@ -4,6 +4,8 @@ import unittest
 
 import numpy as np
 
+from booldog import BoolDogModel
+from booldog.simulation_result.boolean_result import BooleanStateSpace
 from booldog.utils.misc import ensure_ndarray, parameter_to_array
 from booldog.utils.boolean_normal_forms import functions2mindnf
 
@@ -31,6 +33,24 @@ class Test(unittest.TestCase):
             ]:
 
             self.assertTrue(np.array_equal(result, parameter_to_array(obj, graph_keys), equal_nan=True))
+
+    def test_parameter_to_array_boolean_state(self):
+        graph_keys = {"A": 0, "B": 1, "C": 2}
+        np.testing.assert_array_equal(
+            parameter_to_array("010", graph_keys), [0, 1, 0])
+        for invalid in ("01", "0101", "012", ""):
+            with self.subTest(invalid), self.assertRaises(ValueError):
+                parameter_to_array(invalid, graph_keys)
+
+    def test_parameter_to_array_state_space(self):
+        model = BoolDogModel.from_bnet("A, A\nB, A\nC, B")
+        one = BooleanStateSpace(model, ["011"])
+        np.testing.assert_array_equal(
+            parameter_to_array(one, model.index), [0, 1, 1])
+        for invalid in (["011", "000"], [{"A": 1}]):
+            with self.subTest(invalid), self.assertRaises(ValueError):
+                parameter_to_array(BooleanStateSpace(model, invalid),
+                                   model.index)
 
     def test_functions2mindnf(self):
         '''Based on pyboolnet tests '''
