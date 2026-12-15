@@ -538,6 +538,9 @@ class BooleanSimulationResult():
 
             state_images = {}
 
+            # Cytoscape only finds the nodes if the network is the current one
+            p4c.set_current_network(base_suid)
+
             # clones the network
             select_result = p4c.select_all_nodes(network=base_suid)
             suid = p4c.networks.create_subnetwork(

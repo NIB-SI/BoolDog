@@ -33,5 +33,21 @@ class TestToCytoscape(unittest.TestCase):
         self.p4c.styles.set_visual_style.assert_called_once()
 
 
+@unittest.skipIf(py4cytoscape is None, "py4cytoscape is not installed")
+class TestMakeAnimation(unittest.TestCase):
+
+    def test_network_is_made_current_before_copying(self):
+        result = BoolDogModel.from_bnet("A, B\nB, A").boolean_simulation("10")
+        with patch("booldog.simulation_result.boolean_result.p4c") as p4c:
+            # stop at the copy, the rest needs Cytoscape
+            p4c.networks.create_subnetwork.side_effect = InterruptedError
+            with self.assertRaises(InterruptedError):
+                result.make_animation(5, gif="unused.gif")
+        names = [call[0] for call in p4c.mock_calls]
+        p4c.set_current_network.assert_called_once_with(5)
+        self.assertLess(names.index("set_current_network"),
+                        names.index("select_all_nodes"))
+
+
 if __name__ == "__main__":
     unittest.main()
