@@ -241,3 +241,80 @@ def _find_incomplete_hyperedge(node_names, edge_table, name_to_type,
                 and name_to_type.get(target) not in boundary_node_types):
             return target, source
     return None
+
+
+def style_nodes(suid, node_ids, colour=None, border_colour=None, shape=None):
+    """Style a group of nodes in a network that is already in Cytoscape.
+
+    Only the given nodes and properties change, the visual style of the
+    network stays the same. Can be called several times, to give groups
+    different styles.
+
+    Parameters
+    ----------
+    suid : int
+        SUID of the Cytoscape network, as returned by
+        :py:meth:`~booldog.network.BoolDogModel.to_cytoscape`.
+
+    node_ids : iterable of str
+        Identifiers of the nodes to style.
+
+    colour : str, optional
+        Hex code of the fill colour, e.g. ``"#B35806"``.
+
+    border_colour : str, optional
+        Hex code of the border colour.
+
+    shape : str, optional
+        Cytoscape node shape, e.g. ``"ELLIPSE"``, ``"DIAMOND"`` or
+        ``"HEXAGON"``. See `py4cytoscape.get_node_shapes` for all shapes.
+
+    Raises
+    ------
+    ValueError
+        If none of `colour`, `border_colour` and `shape` is given, or if any
+        of `node_ids` is not in the network. No nodes are styled in this
+        case.
+
+    Notes
+    -----
+    The properties are set as style bypasses, so they stay when the visual
+    style is changed. They can be removed in Cytoscape with "Remove Bypass".
+
+    :py:meth:`~booldog.simulation_result.boolean_result.BooleanSimulationResult.make_animation`
+    replaces the fill colour, to show the state of the nodes.
+
+    Examples
+    --------
+    Colour the input nodes, and save the figure::
+
+        suid = model.to_cytoscape()
+        style_nodes(suid, model.list_network_inputs(), colour="#B35806")
+        export_network(suid, "network.pdf", format="pdf")
+    """
+    if colour is None and border_colour is None and shape is None:
+        raise ValueError(
+            "Give at least one of `colour`, `border_colour` and `shape`.")
+
+    node_ids = list(node_ids)
+    if not node_ids:
+        return
+
+    table = p4c.get_table_columns(table="node", columns=["id"], network=suid)
+    suids = dict(zip(table["id"], table.index))
+
+    missing = [n for n in node_ids if n not in suids]
+    if missing:
+        raise ValueError(f"Nodes not in network {suid}: {', '.join(missing)}")
+
+    node_suids = [int(suids[n]) for n in node_ids]
+
+    if shape is not None:
+        p4c.style_bypasses.set_node_shape_bypass(
+            node_names=node_suids, new_shapes=shape, network=suid)
+    if colour is not None:
+        p4c.style_bypasses.set_node_color_bypass(
+            node_names=node_suids, new_colors=colour, network=suid)
+    if border_colour is not None:
+        p4c.style_bypasses.set_node_border_color_bypass(
+            node_names=node_suids, new_colors=border_colour, network=suid)

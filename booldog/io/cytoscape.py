@@ -4,13 +4,11 @@ optional `py4cytoscape <https://py4cytoscape.readthedocs.io/>`_ dependency.
 
 from booldog.resources import cytoscape_style_xml
 from booldog.utils.decorators import silence_stdout
+from booldog.utils.optional import import_optional, require_optional
 
-try:
-    import py4cytoscape as p4c
+p4c = import_optional("py4cytoscape")
+if p4c is not None:
     from booldog.utils import cytoscape_utils
-    _CYTOSCAPE_AVAILABLE = True
-except ImportError as e:
-    _CYTOSCAPE_AVAILABLE = False
 
 # ---- Utility functions ------------------------------------------------------
 
@@ -32,7 +30,7 @@ def silence_p4c_loggers():
     for logger in loggers:
         logger.setLevel(logging.CRITICAL)
 
-if _CYTOSCAPE_AVAILABLE:
+if p4c is not None:
     silence_p4c_loggers()
 
 @silence_stdout
@@ -53,12 +51,8 @@ def test_cytoscape_connection():
         If py4cytoscape is installed but no running Cytoscape instance could
         be reached.
     """
-    if not _CYTOSCAPE_AVAILABLE:
-        raise ImportError(
-            'py4cytoscape (https://py4cytoscape.readthedocs.io/) '
-            'is needed to interact with Cytoscape. '
-            'Install it with the "cytoscape" extra, '
-            'e.g. `pip install booldog[cytoscape]`.')
+    require_optional("py4cytoscape", extra="cytoscape")
+
     try:
         p4c.cytoscape_ping()
         return True
@@ -132,6 +126,6 @@ def booldog2cytoscape(model, as_logic_circuit=False, title=None,
         if not style in p4c.styles.get_visual_style_names():
             p4c.import_visual_styles(cytoscape_style_xml)
 
-        p4c.styles.set_visual_style(style, network=suid)
+    p4c.styles.set_visual_style(style, network=suid)
 
     return suid

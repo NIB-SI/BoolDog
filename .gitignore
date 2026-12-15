@@ -9,6 +9,13 @@ __pycache__/
 # install
 *.egg-info
 
+# package builds
+/build/
+/dist/
+
+# copied by the docs build
+/docs/source/tutorials/files/
+
 # Jupyter notebooks
 .ipynb_checkpoints
 
@@ -26,3 +33,6 @@ htmlcov/
 
 # benchmarks: third-party model files are fetched on demand, not redistributed
 benchmarks/data/
+
+# py4cytoscape logs
+logs/

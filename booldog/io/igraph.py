@@ -4,13 +4,10 @@ Function to transform a booldog:BoolDogModel into an igraph.Graph.
 import logging
 from pyboolnet.interaction_graphs import primes2igraph
 
-try:
-    import igraph as ig
-    _IGRAPH_AVAILABLE = True
-except ImportError as e:
-    _IGRAPH_AVAILABLE = False
-
 from booldog.io.circuit import booldog2circuit
+from booldog.utils.optional import import_optional, require_optional
+
+ig = import_optional("igraph")
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +39,7 @@ def booldog2igraph(model, as_logic_circuit=True):
     to reuse pyboolnet function and logic circuits code.
     '''
 
-    if not _IGRAPH_AVAILABLE:
-        raise ImportError("igraph is not available.")
+    require_optional("igraph", extra="networks")
 
     if as_logic_circuit:
         g = booldog2circuit(model)

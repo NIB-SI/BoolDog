@@ -66,5 +66,45 @@ class TestExtractSubnetwork(unittest.TestCase):
                 name_to_type, ("species",)))
 
 
+class TestStyleNodes(unittest.TestCase):
+
+    def setUp(self):
+        patcher = mock.patch.object(cytoscape_utils, "p4c")
+        self.p4c = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.p4c.get_table_columns.return_value = pd.DataFrame(
+            {"id": ["A", "B", "C"]}, index=[11, 12, 13])
+        self.bypasses = self.p4c.style_bypasses
+
+    def test_only_given_nodes_and_properties_change(self):
+        cytoscape_utils.style_nodes(1, ["C", "A"], colour="#B35806")
+        self.assertEqual(self.bypasses.mock_calls, [
+            mock.call.set_node_color_bypass(
+                node_names=[13, 11], new_colors="#B35806", network=1)])
+
+    def test_all_properties(self):
+        cytoscape_utils.style_nodes(1, ["B"], colour="#B35806",
+                                    border_colour="#000000", shape="DIAMOND")
+        self.bypasses.set_node_color_bypass.assert_called_once_with(
+            node_names=[12], new_colors="#B35806", network=1)
+        self.bypasses.set_node_border_color_bypass.assert_called_once_with(
+            node_names=[12], new_colors="#000000", network=1)
+        self.bypasses.set_node_shape_bypass.assert_called_once_with(
+            node_names=[12], new_shapes="DIAMOND", network=1)
+
+    def test_unknown_node_raises_and_styles_nothing(self):
+        with self.assertRaisesRegex(ValueError, "missing"):
+            cytoscape_utils.style_nodes(1, ["A", "missing"], colour="#B35806")
+        self.assertEqual(self.bypasses.mock_calls, [])
+
+    def test_no_properties_raises(self):
+        with self.assertRaises(ValueError):
+            cytoscape_utils.style_nodes(1, ["A"])
+
+    def test_no_nodes_does_nothing(self):
+        cytoscape_utils.style_nodes(1, [], colour="#B35806")
+        self.assertEqual(self.bypasses.mock_calls, [])
+
+
 if __name__ == '__main__':
     unittest.main()

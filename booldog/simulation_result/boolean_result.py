@@ -6,10 +6,10 @@ represent/plot subsets of the Boolean state space (:class:`BooleanStateSpace`).
 '''
 
 import contextlib
-import importlib
 import logging
 import tempfile
 import time
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -22,19 +22,13 @@ from pyboolnet.state_transition_graphs import stg2image
 
 # path to style files
 from booldog.resources import cytoscape_style_xml
+from booldog.utils.optional import import_optional, require_optional
 
-try:
-    import py4cytoscape as p4c
+p4c = import_optional("py4cytoscape")
+if p4c is not None:
     from booldog.utils import cytoscape_utils
-    _CYTOSCAPE_AVAILABLE = True
-except ImportError as e:
-    _CYTOSCAPE_AVAILABLE = False
 
-try:
-    from PIL import Image
-    _PILLOW_AVALIBLE = True
-except ImportError as e:
-    _PILLOW_AVALIBLE = False
+Image = import_optional("PIL.Image")
 
 logger = logging.getLogger(__name__)
 
@@ -201,12 +195,12 @@ class BooleanStateSpace():
         return f"BooleanStateSpace(network={self.network}, state_space={self.state_space})"
 
 class BooleanSimulationResult():
-    """Class to contain the result of a Boolean (synchronous) simulation:
+    """Class to contain the result of a Boolean simulation:
     the explored state transition graph together with the initial state(s)
     it was generated from. Returned by
     :py:meth:`~booldog.boolean.boolean.BooleanNetworkMixin.boolean_simulation`."""
 
-    def __init__(self, network, stg, initial_states):
+    def __init__(self, network, stg, initial_states, update="synchronous"):
         # TODO copy RN so that edits to original do not affect this object
         '''
         Parameters
@@ -221,6 +215,9 @@ class BooleanSimulationResult():
         initial_states : list of str or None
             The initial state(s) the state transition graph was generated
             from, in the same string encoding as the ``stg`` node labels.
+        update : str, optional
+            The update scheme used to generate the state transition graph.
+            Default ``"synchronous"``.
         '''
         self.network = network
         '''BoolDogModel : the Boolean network the simulation was run on.'''
@@ -232,6 +229,10 @@ class BooleanSimulationResult():
         self.initial_states = initial_states
         '''list of str or None : the initial state(s) used to generate the
         state transition graph.'''
+
+        self.update = update
+        '''str : the update scheme used to generate the state transition
+        graph.'''
 
     def plot_stg(self, file=None, booldog_style=True, plot_nodes=None, use_names=True, num_characters=5):
         '''Plot the state transition graph.
@@ -280,8 +281,7 @@ class BooleanSimulationResult():
 
         '''
 
-        if booldog_style and (importlib.util.find_spec('pygraphviz')
-                              is not None):
+        if booldog_style and (find_spec('pygraphviz') is not None):
 
             if plot_nodes is None:
                 plot_nodes = list(self.network.node_ids)
@@ -447,6 +447,9 @@ class BooleanSimulationResult():
             given but is not a member of `self.initial_states`, or if
             `initial_state` is `None` and `self.initial_states` does not
             contain exactly one state.
+        NotImplementedError
+            If the simulation did not use synchronous updates, since states
+            can then have several successors.
         ImportError
             If ``py4cytoscape`` and/or ``Pillow`` are not installed.
 
@@ -454,7 +457,7 @@ class BooleanSimulationResult():
         -----
         The animated trajectory is built by repeatedly following the first
         successor of each state in `self.stg` starting from `initial_state`;
-        it is intended for deterministic (e.g. synchronous) trajectories.
+        it is only available for synchronous simulations.
 
         Do not interact with Cytoscape while the networks are being rendered, as
         this will interfere with the selection and colouring of nodes.
@@ -473,16 +476,13 @@ class BooleanSimulationResult():
                 'You need to pass a file name for at least one of `gif` or `mp4`'
             )
 
-        if not (_CYTOSCAPE_AVAILABLE and _PILLOW_AVALIBLE):
-            # TODO: Exception should be split per library, leaving it for now
-            raise ImportError(
-                'py4cytoscape (https://py4cytoscape.readthedocs.io/) '
-                'is needed to interact with Cytoscape. '
-                'We suggest you install it using pip. '
-                '\n\n'
-                'Pillow (PIL) (https://python-pillow.org/) '
-                'is needed to generate GIFs. '
-                'We suggest you install it using pip. ')
+        if self.update != "synchronous":
+            raise NotImplementedError(
+                f'Animations are only available for synchronous simulations, '
+                f'this simulation used {self.update} updates.')
+
+        require_optional("py4cytoscape", extra="cytoscape")
+        require_optional("PIL.Image", package="pillow")
 
         if initial_state is None:
             if len(self.initial_states) != 1:
@@ -537,6 +537,9 @@ class BooleanSimulationResult():
             tmpdir_path = Path(tmpdir)
 
             state_images = {}
+
+            # Cytoscape only finds the nodes if the network is the current one
+            p4c.set_current_network(base_suid)
 
             # clones the network
             select_result = p4c.select_all_nodes(network=base_suid)

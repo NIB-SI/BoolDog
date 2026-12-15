@@ -11,13 +11,11 @@ SBML-qual reader (:func:`booldog.io.sbml.read_sbmlqual`).
 import logging
 from tempfile import NamedTemporaryFile
 
-try:
-    from tabularqual import convert_spreadsheet_to_sbml
-    _TABULARQUAL_AVAILABLE = True
-except ImportError as e:
-    _TABULARQUAL_AVAILABLE = False
-
 from booldog.io.sbml import read_sbmlqual
+from booldog.utils.optional import import_optional, require_optional
+
+if import_optional("tabularqual") is not None:
+    from tabularqual import convert_spreadsheet_to_sbml
 
 logger = logging.getLogger(__name__)
 
@@ -95,8 +93,7 @@ def read_tabularqual(model_path, validate=True):
 
     '''
 
-    if not _TABULARQUAL_AVAILABLE:
-        raise ImportError("tabularqual is not available.")
+    require_optional("tabularqual", extra="sbml")
 
     reader = TabularQualReader(model_path, validate=validate)
     return reader.read()

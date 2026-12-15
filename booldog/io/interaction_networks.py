@@ -7,14 +7,11 @@ import warnings
 import json
 import xmltodict
 
-try:
-    import igraph as ig
-    _IGRAPH_AVAILABLE = True
-except ImportError as e:
-    _IGRAPH_AVAILABLE = False
-
 from booldog.classes import BoolDogNode, BoolDogModelInfo
 from booldog.io.interaction_logic import interactions2rules
+from booldog.utils.optional import import_optional, require_optional
+
+ig = import_optional("igraph")
 
 logger = logging.getLogger(__name__)
 
@@ -283,8 +280,7 @@ def read_igraph(g,
     Uses SQUAD logic by default (see `logic`) to obtain the Boolean network.
     '''
 
-    if not _IGRAPH_AVAILABLE:
-        raise ImportError("igraph is not available.")
+    require_optional("igraph", extra="networks")
 
     interactions = igraph2interactions(g,
                                        node_id_key=node_id_key,
@@ -448,8 +444,7 @@ def read_graphml(file,
     (activation/inhibition).
     '''
 
-    if not _IGRAPH_AVAILABLE:
-        raise ImportError("igraph is not available.")
+    require_optional("igraph", extra="networks")
 
     # decide on activation/inhibition symbols
     if yEd_arrow_head:
