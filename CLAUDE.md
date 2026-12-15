@@ -49,7 +49,6 @@ Run a single test module/case/method the standard unittest way, e.g.:
 ```bash
 cd tests && uv run python -m unittest test_utils.Test.test_ensure_ndarray
 ```
-`tests/deleteme_test_io.py` is scratch/leftover, not part of the intended suite.
 
 ### Lint / format
 
@@ -61,9 +60,9 @@ install them into the venv before use (`uv run pip install yapf pylint`).
 
 Sphinx + autoapi + nbsphinx docs live in `docs/source`, built with `uv sync
 --extra docs && cd docs && uv run make html` (see `docs/README.md`). Output goes to
-`docs/build/html`, which is published by mirroring it into `docs/gh-pages` with
-`rsync -a --delete` (served via GitHub Pages from `/docs` on `main`) — don't hand-edit
-`docs/gh-pages`; regenerate and re-sync instead.
+`docs/build/html`, which is not tracked. The docs are built and deployed to GitHub Pages by
+`.github/workflows/deploy-docs.yml` on pushes to `main` that change `docs/`, `booldog/` or
+`tutorials/`.
 
 ## Architecture
 
