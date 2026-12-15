@@ -17,6 +17,8 @@ class BooleanNetworkExamples:
         'node_E': [[{'node_C': 1, 'node_D': 0}], [{'node_D': 1}, {'node_C': 0}]]
     }
 
+    PRIMES_FILE = "data/example.primes.json"
+
     SBMLQUAL_FILE = "data/example.xml"
 
     TABULARQUAL_FILE = "data/example.xlsx"

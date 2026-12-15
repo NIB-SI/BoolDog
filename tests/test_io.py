@@ -1,6 +1,7 @@
 '''
 Test Boolean network read/write functions.
 '''
+import json
 import os
 import re
 import sys
@@ -37,6 +38,21 @@ class TestBoolDogModelFrom(unittest.TestCase):
 
     def test_from_primes(self):
         bn = BoolDogModel.from_primes(BooleanNetworkExamples.PRIMES)
+        self.assertDictEqual(bn.primes, BooleanNetworkExamples.PRIMES)
+
+    def test_from_primes_file(self):
+        bn = BoolDogModel.from_primes(BooleanNetworkExamples.PRIMES_FILE)
+        self.assertDictEqual(bn.primes, BooleanNetworkExamples.PRIMES)
+
+    def test_to_primes_file(self):
+        bn = BoolDogModel.from_bnet(BooleanNetworkExamples.BNET)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = os.path.join(tmp_dir, "primes.json")
+            bn.to_primes(path)
+            with open(path, encoding="utf-8") as f:
+                self.assertDictEqual(json.load(f),
+                                     BooleanNetworkExamples.PRIMES)
+            bn = BoolDogModel.from_primes(path)
         self.assertDictEqual(bn.primes, BooleanNetworkExamples.PRIMES)
 
     def test_from_sbmlqual(self):
@@ -94,6 +110,16 @@ class TestBoolDogModelFrom(unittest.TestCase):
             activator_symbol="+",
             inhibitor_symbol="-")
 
+        self.assertDictEqual(bn.primes,
+                             InteractionNetworkExamples.PRIMES_SQUAD)
+
+    def test_from_interactions_file(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = os.path.join(tmp_dir, "interactions.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(InteractionNetworkExamples.INTERACTIONS, f)
+            bn = BoolDogModel.from_interactions(
+                path, activator_symbol="+", inhibitor_symbol="-")
         self.assertDictEqual(bn.primes,
                              InteractionNetworkExamples.PRIMES_SQUAD)
 
