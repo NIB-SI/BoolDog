@@ -86,9 +86,8 @@ class ContinuousMixin:
             one-element list. See :ref:`Notes <tagnotesne>` for
             description of event definitions.
         edge_events :  None or list of dict, optional
-            Disrupt connections #TODO not implemented. Currently only
-            stored on the returned result object; has no effect on the
-            simulation itself.
+            Disrupt connections. Not implemented yet: a non-empty value
+            raises `NotImplementedError`.
         t_min, t_max : float, optional
             Interval of integration, simulation starts with `t=t_min` and
             integrates until it reaches `t=t_max`.
@@ -178,6 +177,9 @@ class ContinuousMixin:
         - describe export format.
 
         '''
+
+        if edge_events:
+            raise NotImplementedError("edge_events are not implemented yet.")
 
         if ode_system is None:
             # fetch the system of eqn

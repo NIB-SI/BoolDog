@@ -409,6 +409,12 @@ class TestContinuousSimulation(unittest.TestCase):
                     t_max=1, transform="boolecube", solver=solver, **kwargs)
                 self.assertEqual(solver.call_args.kwargs["max_step"], expected)
 
+    def test_edge_events_not_implemented(self):
+        '''edge_events raise instead of being silently ignored (#24).'''
+        with self.assertRaises(NotImplementedError):
+            self.model.continuous_simulation(t_max=1, edge_events=[{"time": 1}])
+        self.model.continuous_simulation(t_max=1, edge_events=[])
+
     def test_initial_state_boolean_state(self):
         '''The initial state may be a Boolean state string or a one-state
         BooleanStateSpace (#5).'''
