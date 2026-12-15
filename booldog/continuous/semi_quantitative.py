@@ -207,7 +207,7 @@ class ContinuousMixin:
             if ("duration" in node_event) and (node_event["duration"] > 0):
                 this_time_and_node["duration"] = node_event["duration"]
 
-                perturb_end = int(node_event['time'] + node_event["duration"])
+                perturb_end = node_event['time'] + node_event["duration"]
                 events_d[perturb_end][node_event['node']]["reset"] = True
 
             events_d[node_event['time']][
@@ -252,7 +252,7 @@ class ContinuousMixin:
                     initial_state_array[self.index[node]] = perturb['value']
 
                     s += f"{node:>10} -> {perturb['value']:.2f} "\
-                         f"(duration {perturb['duration']:2d})\n"
+                         f"(duration {perturb['duration']:g})\n"
 
                     if perturb['duration'] > 0:
                         # dt/dt of this node should be 0 for "duration"

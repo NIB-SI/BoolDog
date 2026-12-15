@@ -377,6 +377,27 @@ class TestContinuousSimulation(unittest.TestCase):
         # released afterward: no longer pinned exactly to the forced value.
         self.assertFalse(np.isclose(result.y[-1, idx], 0.75, atol=1e-9))
 
+    def test_node_event_duration_fractional_times(self):
+        '''Windows ending at a non-integer time are held until exactly then,
+        and durations may be floats (#22).'''
+        node = self.model.node_ids[0]
+        idx = self.model.index[node]
+        for time, duration in [(0.5, 1), (1, 0.5), (1, 1.0), (0.25, 0.5)]:
+            with self.subTest(time=time, duration=duration):
+                end = time + duration
+                result = self.model.continuous_simulation(
+                    t_min=0, t_max=3, initial_state=0,
+                    node_events=[{"time": time, "node": node, "value": 0.75,
+                                  "duration": duration}],
+                    transform="boolecube")
+                in_window = (result.t > time + 1e-6) & (result.t < end - 1e-6)
+                self.assertTrue(in_window.any())
+                np.testing.assert_allclose(result.y[in_window, idx], 0.75,
+                                           atol=1e-9)
+                after = result.t > end + 0.1
+                self.assertFalse(
+                    np.isclose(result.y[after, idx], 0.75, atol=1e-9).any())
+
     def test_initial_state_boolean_state(self):
         '''The initial state may be a Boolean state string or a one-state
         BooleanStateSpace (#5).'''
