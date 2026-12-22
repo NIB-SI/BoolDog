@@ -1,0 +1,7 @@
+model	basal	n	tau	method	rtol	max_step	RD29_amplitude	RD29_period	RD29_end	max_dev	max_dev_end	evaluations	seconds
+oscillating	0.25	6.0	1.0			reference	0.848058	6.55632	0.592690	0.0e+00	0.0e+00	28875	2.25
+oscillating	0.25	6.0	1.0	RK45	0.001	0.01	0.848058	6.55632	0.592690	6.6e-07	1.5e-09	72024	8.44
+oscillating	0.25	6.0	1.0	RK45	0.001	0.001	0.848058	6.55632	0.592690	6.6e-07	1.6e-09	720012	91.85
+settling	0.25	6.0	1.0			reference	0.000000	nan	1.000000	0.0e+00	0.0e+00	28875	1.66
+settling	0.25	6.0	1.0	RK45	0.001	0.01	0.000000	nan	1.000000	1.6e-08	4.9e-15	72024	5.70
+settling	0.25	6.0	1.0	RK45	0.001	0.001	0.000000	nan	1.000000	1.6e-08	6.0e-14	720012	84.42

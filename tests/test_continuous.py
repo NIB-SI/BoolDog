@@ -1,6 +1,7 @@
 '''
 Test continuous/semi-quantitative simulation (booldog.continuous).
 '''
+import functools
 import itertools
 import os
 import tempfile
@@ -454,6 +455,36 @@ class TestContinuousSimulation(unittest.TestCase):
                 self.model.continuous_simulation(
                     t_max=1, transform="boolecube", solver=solver, **kwargs)
                 self.assertEqual(solver.call_args.kwargs["max_step"], expected)
+
+    def test_max_step_accuracy(self):
+        '''With steep Hill functions, max_step=0.1 is accurate, for a model
+        that oscillates and one that settles (#44). Without a limit, the
+        default tolerances of the solver are not enough. See
+        benchmarks/max_step_accuracy.py for the full comparison.'''
+        reference = functools.partial(solve_ivp, method="DOP853", rtol=1e-10,
+                                      atol=1e-12)
+        for path in (BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE,
+                     BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE):
+            model = BoolDogModel.from_bnet(path)
+
+            def end_state(**kwargs):
+                return model.continuous_simulation(
+                    t_max=40, n=6,
+                    initial_state={"default": 0, "ABA": 1, "PP2C_basal": 0.25,
+                                   "PP2C_p": 0.25, "PP2C": 0.25},
+                    node_events=[{"time": 0, "node": node, "value": value,
+                                  "duration": 40}
+                                 for node, value in (("ABA", 1),
+                                                     ("PP2C_basal", 0.25))],
+                    **kwargs).y[-1]
+
+            with self.subTest(path):
+                expected = end_state(solver=reference, max_step=np.inf)
+                np.testing.assert_allclose(end_state(max_step=0.1), expected,
+                                           atol=1e-4)
+                if path == BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE:
+                    error = np.abs(end_state(max_step=np.inf) - expected)
+                    self.assertGreater(error.max(), 1e-3)
 
     def test_edge_events_not_implemented(self):
         '''edge_events raise instead of being silently ignored (#24).'''
