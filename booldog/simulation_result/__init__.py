@@ -6,5 +6,5 @@ and :class:`~booldog.simulation_result.boolean_result.BooleanSimulationResult` /
 :py:meth:`~booldog.boolean.boolean.BooleanNetworkMixin.boolean_simulation`.
 '''
 
-from .continuous_result import ContinuousSimulationResult
+from .continuous_result import ContinuousBehaviour, ContinuousSimulationResult
 from .boolean_result import BooleanSimulationResult, BooleanStateSpace
