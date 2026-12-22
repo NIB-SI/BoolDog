@@ -9,6 +9,7 @@ import contextlib
 import logging
 import tempfile
 import time
+from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -203,6 +204,23 @@ class BooleanStateSpace():
     def __repr__(self):
         '''str : ``BooleanStateSpace(network=..., state_space=...)``.'''
         return f"BooleanStateSpace(network={self.network}, state_space={self.state_space})"
+
+@dataclass
+class BooleanAttractor():
+    '''An attractor of a Boolean network, see
+    :py:meth:`~booldog.boolean.boolean.BooleanNetworkMixin.attractors`.'''
+
+    inputs: dict
+    '''dict of str to int : the state of each network input.'''
+    is_steady: bool
+    '''bool : whether it is a steady state (or else a cyclic attractor).'''
+    n_states: int
+    '''int : number of states. For synchronous updates, this is the length of
+    the cycle.'''
+    states: BooleanStateSpace
+    '''BooleanStateSpace : all states of the attractor, for synchronous
+    updates in the order of the cycle.'''
+
 
 class BooleanSimulationResult():
     """Class to contain the result of a Boolean simulation:

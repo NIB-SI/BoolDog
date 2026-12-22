@@ -7,4 +7,5 @@ and :class:`~booldog.simulation_result.boolean_result.BooleanSimulationResult` /
 '''
 
 from .continuous_result import ContinuousBehaviour, ContinuousSimulationResult
-from .boolean_result import BooleanSimulationResult, BooleanStateSpace
+from .boolean_result import (BooleanAttractor, BooleanSimulationResult,
+                             BooleanStateSpace)

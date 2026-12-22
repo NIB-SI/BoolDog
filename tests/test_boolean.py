@@ -1,3 +1,4 @@
+import itertools
 import unittest
 
 import matplotlib
@@ -94,6 +95,103 @@ class TestSteadyStates(unittest.TestCase):
         model = BoolDogModel.from_bnet("A, B\nB, !A")
         with self.assertRaisesRegex(ValueError, "no states"):
             model.boolean_simulation(BooleanStateSpace(model, []))
+
+
+class TestAttractors(unittest.TestCase):
+    """Attractors per input combination, including cycles (#43)."""
+
+    def setUp(self):
+        self.model = BoolDogModel.from_bnet(
+            BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE)
+
+    @staticmethod
+    def rules(state):
+        """The rules of the ABA model, written out independently."""
+        s = state
+        return {"ABA": s["ABA"], "PYL": s["ABA"],
+                "PP2C_p": int(s["PP2C_basal"] or s["ABF_nuc"]),
+                "PP2C": int(s["PP2C_p"] and (not s["PYL"] or s["ABF_nuc"])),
+                "SnRK2": int(not s["PP2C"]), "ABF": s["SnRK2"],
+                "ABF_nuc": s["ABF"], "RD29": s["ABF_nuc"],
+                "PP2C_basal": s["PP2C_basal"]}
+
+    def test_synchronous_matches_brute_force(self):
+        nodes = self.model.node_ids
+        expected = set()
+        for values in itertools.product([0, 1], repeat=len(nodes)):
+            seen = []
+            while values not in seen:
+                seen.append(values)
+                new = self.rules(dict(zip(nodes, values)))
+                values = tuple(new[node] for node in nodes)
+            expected.add(frozenset(seen[seen.index(values):]))
+
+        attractors = self.model.attractors()
+        found = [frozenset(tuple(state[node] for node in nodes)
+                           for state in attractor.states.state_space)
+                 for attractor in attractors]
+        self.assertEqual(len(found), len(expected))
+        self.assertEqual(set(found), expected)
+
+        lengths = [a.n_states for a in attractors if a.inputs["ABA"] == 1]
+        self.assertEqual(lengths, [3, 9, 8, 8])
+
+    def test_cycle_order(self):
+        """States follow each other, and the last leads to the first."""
+        for attractor in self.model.attractors(fixed={"ABA": 1}):
+            states = attractor.states.state_space
+            for state, following in zip(states, states[1:] + states[:1]):
+                self.assertEqual(self.rules(state), following)
+
+    def test_asynchronous(self):
+        attractors = self.model.attractors(update="asynchronous")
+        self.assertEqual([a.n_states for a in attractors], [20, 1, 26, 16])
+        for attractor in attractors:
+            states = attractor.states.state_space
+            for state in states:
+                target = self.rules(state)
+                for node in state:
+                    self.assertIn({**state, node: target[node]}, states)
+
+    def test_steady_states_agree(self):
+        steady = [a.states.state_space[0] for a in self.model.attractors()
+                  if a.is_steady]
+        self.assertCountEqual(steady, self.model.steady_states().state_space)
+
+    def test_fixed(self):
+        attractors = self.model.attractors(fixed={"ABA": 1, "PP2C_basal": 0})
+        self.assertEqual([a.n_states for a in attractors], [3, 9])
+        self.assertEqual(attractors[0].inputs, {"ABA": 1, "PP2C_basal": 0})
+
+        # knocking out ABF_nuc removes the feedback
+        attractors = self.model.attractors(fixed={"ABA": 1, "ABF_nuc": 0})
+        self.assertEqual([a.is_steady for a in attractors], [True, True])
+        self.assertEqual(self.model.get_rule("ABF_nuc"), "ABF")
+
+    def test_no_inputs(self):
+        attractors = BoolDogModel.from_bnet("A, B\nB, !A").attractors()
+        self.assertEqual([(a.inputs, a.n_states) for a in attractors],
+                         [({}, 4)])
+
+    def test_all_constant(self):
+        attractors = BoolDogModel.from_bnet("A, 1\nB, !A").attractors()
+        self.assertEqual([a.states.state_space for a in attractors],
+                         [[{"A": 1, "B": 0}]])
+
+    def test_too_large(self):
+        """Too many states, or too many input combinations, raise."""
+        with self.assertRaisesRegex(ValueError, "max_states=100.*ABA"):
+            self.model.attractors(max_states=100)
+        inputs = BoolDogModel.from_bnet(
+            "\n".join(f"n{i}, n{i}" for i in range(40)))
+        with self.assertRaisesRegex(ValueError, "max_states"):
+            inputs.attractors()
+
+    def test_invalid_arguments(self):
+        for kwargs in ({"update": "random"}, {"fixed": {"X": 1}},
+                       {"fixed": {"ABA": 0.5}}):
+            with self.subTest(**kwargs), self.assertRaises(ValueError):
+                self.model.attractors(**kwargs)
 
 
 if __name__ == "__main__":
