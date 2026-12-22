@@ -23,6 +23,12 @@ class BooleanNetworkExamples:
 
     TABULARQUAL_FILE = "data/example.xlsx"
 
+    # Two 9-node models of ABA signalling, with inputs ABA and PP2C_basal.
+    # With feedback (and escape), sustained ABA gives only cyclic attractors,
+    # and oscillations in continuous simulations. Without, it settles.
+    ABA_FEEDBACK_ESCAPE_FILE = "data/aba_feedback_escape.bnet"
+    ABA_NO_FEEDBACK_FILE = "data/aba_no_feedback.bnet"
+
     # A: self-activating input node (only activators). C: purely inhibited
     # by A (only inhibitors). D: constant, no regulators at all. Covers
     # regulator-count edge cases (activators-only, inhibitors-only, none)

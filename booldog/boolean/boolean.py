@@ -223,7 +223,8 @@ class BooleanNetworkMixin():
         Raises
         ------
         ValueError
-            If `update` is not one of the schemes above.
+            If `update` is not one of the schemes above, or if
+            `initial_states` is an empty `BooleanStateSpace`.
 
         Notes
         ----------
@@ -264,6 +265,8 @@ class BooleanNetworkMixin():
         else:
 
             if isinstance(initial_states, BooleanStateSpace):
+                if len(initial_states) == 0:
+                    raise ValueError("initial_states contains no states.")
                 initial_states = initial_states.state_space
 
             stg = primes2stg(self.primes, update, initial_states)
@@ -329,7 +332,9 @@ class BooleanNetworkMixin():
         Returns
         -------
         BooleanStateSpace
-            The steady states of the network.
+            The steady states of the network. If there are none (e.g. the
+            network only has cyclic attractors), the state space is empty
+            (``len(...) == 0``) and a warning is logged.
 
         Notes
         -----
@@ -340,6 +345,8 @@ class BooleanNetworkMixin():
         '''
 
         all_steady_states = compute_steady_states(self.primes)
+        if not all_steady_states:
+            logger.warning("The network has no steady states.")
         return BooleanStateSpace(self, all_steady_states)
 
     @validate_node_argument

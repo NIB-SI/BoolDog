@@ -4,6 +4,8 @@ import matplotlib
 matplotlib.use("agg")
 
 from booldog import BoolDogModel
+from booldog.simulation_result.boolean_result import BooleanStateSpace
+from examples import BooleanNetworkExamples
 
 
 class TestUpdateSchemes(unittest.TestCase):
@@ -51,6 +53,47 @@ class TestUpdateSchemes(unittest.TestCase):
         result = self.model.boolean_simulation("10", update="asynchronous")
         result.plot_stg()
         result.plot_state_space()
+
+
+class TestSteadyStates(unittest.TestCase):
+    """steady_states, for models with and without steady states."""
+
+    def check_empty(self, model):
+        with self.assertLogs("booldog.boolean.boolean", "WARNING"):
+            steady_states = model.steady_states()
+        self.assertIsInstance(steady_states, BooleanStateSpace)
+        self.assertEqual(len(steady_states), 0)
+        self.assertEqual(steady_states.state_space, [])
+        return steady_states
+
+    def test_none(self):
+        """No steady states is a valid result, not an error (#46)."""
+        self.check_empty(BoolDogModel.from_bnet("A, B\nB, !A"))
+
+    def test_none_real_model(self):
+        """The ABA model only has cyclic attractors when ABA is on."""
+        model = BoolDogModel.from_bnet(
+            BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE)
+        model.update_node("ABA", "1")
+        self.check_empty(model)
+
+    def test_some(self):
+        model = BoolDogModel.from_bnet("A, B\nB, A")
+        with self.assertNoLogs("booldog.boolean.boolean", "WARNING"):
+            steady_states = model.steady_states()
+        self.assertEqual(len(steady_states), 2)
+        self.assertCountEqual(steady_states.state_space,
+                              [{"A": 0, "B": 0}, {"A": 1, "B": 1}])
+
+    def test_empty_plot(self):
+        empty = self.check_empty(BoolDogModel.from_bnet("A, B\nB, !A"))
+        with self.assertLogs("booldog.simulation_result", "WARNING"):
+            empty.plot_state_space()
+
+    def test_empty_as_initial_states_raises(self):
+        model = BoolDogModel.from_bnet("A, B\nB, !A")
+        with self.assertRaisesRegex(ValueError, "no states"):
+            model.boolean_simulation(BooleanStateSpace(model, []))
 
 
 if __name__ == "__main__":

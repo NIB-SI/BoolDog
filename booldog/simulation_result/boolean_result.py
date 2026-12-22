@@ -61,6 +61,8 @@ class BooleanStateSpace():
             Or: A list of strings representing the state space of the network,
             where each string is a binary representation of the state
             (e.g. "1010" for a network with 4 nodes).
+            An empty list gives an empty state space, e.g. the steady states
+            of a network that has none.
         """
         self.network = network
         '''BoolDogModel : the Boolean network this state space belongs to.'''
@@ -68,12 +70,11 @@ class BooleanStateSpace():
         if not isinstance(state_space, list):
             raise ValueError("state_space should be a list.")
 
-        # cannot be empty
         if len(state_space) == 0:
-            raise ValueError("state_space cannot be empty.")
+            pass
 
         # if list of str, cast to list of dict
-        if isinstance(state_space[0], str):
+        elif isinstance(state_space[0], str):
             casted_state_space = []
             for state in state_space:
                 if len(state) != len(network.node_ids):
@@ -103,6 +104,10 @@ class BooleanStateSpace():
         self.state_space = state_space
         '''list of dict : the states of the state space, each a mapping of
         node identifier to state (0 or 1).'''
+
+    def __len__(self):
+        '''int : number of states; 0 for an empty state space.'''
+        return len(self.state_space)
 
     def set_node_state(self, node_id, state):
         """
@@ -148,9 +153,14 @@ class BooleanStateSpace():
         -------
         None
             Displays the heatmap directly via ``plt.show()``; the figure is
-            not returned or saved to file.
+            not returned or saved to file. If the state space is empty, a
+            warning is logged and nothing is plotted.
 
         """
+
+        if len(self) == 0:
+            logger.warning("The state space is empty, nothing to plot.")
+            return
 
         # Default binary colormap: green for 1, grey for 0
         if cmap is None:
