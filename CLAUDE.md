@@ -24,6 +24,7 @@ Some tests and modules need optional extras that are not part of the base `uv sy
 - `booldog/io/biomodels.py` (BioModels download API) needs the `biomodels` extra
   (`requests`), needed to run `tests/test_biomodels.py`.
 - `tests/test_io.py` exercises the `networks` extra (`igraph`).
+- Node and rule metadata (`BoolDogNode.annotations`, `RuleInfo`) is read and written by `SBMLMetadata` in `booldog/io/sbml.py`; `update_node` keeps track of changed rules.
 - SBML-qual support (`booldog/io/sbml.py`) needs the `sbml` extra (`python-libsbml`, `tabularqual`).
 - Cytoscape export (`booldog/io/cytoscape.py`, `booldog/utils/cytoscape_utils.py`) needs the
   `cytoscape` extra (`py4cytoscape`).

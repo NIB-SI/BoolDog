@@ -17,9 +17,12 @@ SBML-qual code is inspired by:
 import re
 import logging
 from pathlib import Path
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape, quoteattr
 
 from booldog.utils.boolean_normal_forms import functions2mindnf
-from booldog.classes import BoolDogNode, BoolDogModelInfo
+from booldog.utils.misc import get_pkg_version
+from booldog.classes import BoolDogNode, BoolDogModelInfo, RuleInfo
 from booldog.utils.optional import import_optional, require_optional
 
 libsbml = import_optional("libsbml")
@@ -38,21 +41,15 @@ against to determine whether such an attribute was actually set in the
 SBML file.'''
 
 # BoolNet rule tokens
-TOKEN_REGEX = re.compile(r"""
-    \s*
-    (
-        \!  |         # !
-        \&  |         # &
-        \|  |         # |
-        \(  |         # (
-        \)  |         # )
-        [A-Za-z_][A-Za-z0-9_]*  # identifier (letters, numbers, underscore)
-    )
-""", re.VERBOSE)
-'''re.Pattern: Tokenizes a bnet-format rule string into ``!``, ``&``, ``|``,
-``(``, ``)`` and identifier tokens, ignoring surrounding whitespace. Used by
-:meth:`SBMLQualWriter._rule_to_formula` to translate bnet rule syntax into
-the ``&&``/``||`` syntax accepted by ``libsbml.parseL3Formula``.'''
+TOKEN_REGEX = re.compile(r"[!&|()]|[^\s!&|()]+")
+'''re.Pattern: Splits a bnet-format rule string into ``!``, ``&``, ``|``,
+``(``, ``)`` and names (or ``0`` and ``1``).'''
+
+BOOLDOG_NS = "https://github.com/NIB-SI/BoolDog/sbml"
+'''str: XML namespace of the annotation in which the original rule of a
+changed rule is kept.'''
+
+XHTML_NS = "http://www.w3.org/1999/xhtml"
 
 ##############################
 # Utility classes/functions
@@ -61,6 +58,235 @@ the ``&&``/``||`` syntax accepted by ``libsbml.parseL3Formula``.'''
 
 class BoolDogSBMLException(Exception):
     '''Custom Exception for SBML parsing '''
+
+
+class SBMLMetadata:
+    '''Read and write the metadata of SBML elements.'''
+
+    @staticmethod
+    def _uri(identifier):
+        '''Identifiers such as ``"pubmed:123"`` as an identifiers.org URI.'''
+        if re.match(r"(https?://|urn:)", identifier):
+            return identifier
+        return f"https://identifiers.org/{identifier}"
+
+    @staticmethod
+    def read_annotations(element):
+        '''Read the references of an element.
+
+        Parameters
+        ----------
+        element : libsbml.SBase
+
+        Returns
+        -------
+        dict of str to list of str
+            {qualifier: [identifier, ...]}, with ``"bqmodel:"`` before the
+            qualifiers that are not from bqbiol.
+        '''
+        annotations = {}
+        for i in range(element.getNumCVTerms()):
+            term = element.getCVTerm(i)
+            if term.getQualifierType() == libsbml.MODEL_QUALIFIER:
+                qualifier = "bqmodel:" + libsbml.ModelQualifierType_toString(
+                    term.getModelQualifierType())
+            else:
+                qualifier = libsbml.BiolQualifierType_toString(
+                    term.getBiologicalQualifierType())
+            ids = annotations.setdefault(qualifier, [])
+            for k in range(term.getNumResources()):
+                if term.getResourceURI(k) not in ids:
+                    ids.append(term.getResourceURI(k))
+        return annotations
+
+    @staticmethod
+    def read(element):
+        '''Read the metadata of an element.
+
+        Parameters
+        ----------
+        element : libsbml.SBase
+
+        Returns
+        -------
+        dict
+            With keys ``"annotations"``, ``"notes"`` (or None) and ``"sbml"``
+            (the parts that BoolDog does not use).
+        '''
+        sbml = {}
+        if element.isSetMetaId():
+            sbml["metaid"] = element.getMetaId()
+        if element.isSetAnnotation():
+            sbml["annotation"] = element.getAnnotationString()
+        if element.isSetSBOTerm():
+            sbml["sbo"] = element.getSBOTermID()
+        return {
+            "annotations": SBMLMetadata.read_annotations(element),
+            "notes": element.getNotesString() if element.isSetNotes() else None,
+            "sbml": sbml}
+
+    @staticmethod
+    def read_rule_info(transition):
+        '''Read the metadata of a transition, including the original rule if
+        BoolDog changed it.
+
+        Parameters
+        ----------
+        transition : libsbml.Transition
+
+        Returns
+        -------
+        RuleInfo
+        '''
+        info = RuleInfo(transition_id=transition.getId() or None,
+                        name=transition.getName() or None,
+                        **SBMLMetadata.read(transition))
+
+        annotation = info.sbml.get("annotation", "")
+        if BOOLDOG_NS not in annotation:
+            return info
+        original = ElementTree.fromstring(annotation).find(
+            f"{{{BOOLDOG_NS}}}originalRule")
+        if original is None:
+            return info
+        info.original_rule = original.get("rule")
+        info.change = original.get("change")
+        for reference in original:
+            info.original_annotations.setdefault(
+                reference.get("qualifier"), []).append(reference.get("resource"))
+
+        if info.notes:
+            info.notes = re.sub(
+                r"<p[^>]*>Rule changed with BoolDog.*?</p>\s*", "", info.notes,
+                flags=re.DOTALL)
+            if not re.sub(r"<[^>]*>", "", info.notes).strip():
+                info.notes = None
+        return info
+
+    @staticmethod
+    def _check(status, what):
+        if status != libsbml.LIBSBML_OPERATION_SUCCESS:
+            raise BoolDogSBMLException(
+                f"Could not write {what}: "
+                f"{libsbml.OperationReturnValue_toString(status)}")
+
+    @staticmethod
+    def write_annotations(element, annotations):
+        '''Replace the references of an element, see
+        :meth:`read_annotations`. Identifiers such as ``"pubmed:123"`` are
+        written as ``"https://identifiers.org/pubmed:123"``.'''
+        if annotations == SBMLMetadata.read_annotations(element):
+            return
+        element.unsetCVTerms()
+        for qualifier, ids in annotations.items():
+            prefix, _, name = qualifier.rpartition(":")
+            if prefix == "bqmodel":
+                term = libsbml.CVTerm(libsbml.MODEL_QUALIFIER)
+                type_ = libsbml.ModelQualifierType_fromString(name)
+                known = type_ != libsbml.BQM_UNKNOWN
+                term.setModelQualifierType(type_)
+            else:
+                term = libsbml.CVTerm(libsbml.BIOLOGICAL_QUALIFIER)
+                type_ = libsbml.BiolQualifierType_fromString(name)
+                known = (type_ != libsbml.BQB_UNKNOWN
+                         and prefix in ("", "bqbiol"))
+                term.setBiologicalQualifierType(type_)
+            if not known:
+                raise BoolDogSBMLException(
+                    f"Unknown qualifier {qualifier!r} in the annotations of "
+                    f"{element.getId()}.")
+            for i in [ids] if isinstance(ids, str) else ids:
+                term.addResource(SBMLMetadata._uri(i))
+            if term.getNumResources():
+                SBMLMetadata._check(element.addCVTerm(term, True),
+                                    f"the annotations of {element.getId()}")
+
+    @staticmethod
+    def write(element, metaid, annotations, notes, sbml):
+        '''Write the metadata of an element.
+
+        Parameters
+        ----------
+        element : libsbml.SBase
+        metaid : str
+            The metaid of the element. References need one.
+        annotations, notes, sbml
+            As returned by :meth:`read`.
+        '''
+        what = element.getId()
+        element.setMetaId(metaid)
+        if "sbo" in sbml:
+            element.setSBOTerm(sbml["sbo"])
+        if "annotation" in sbml:
+            annotation = sbml["annotation"]
+            if "metaid" in sbml:
+                annotation = annotation.replace(f'"#{sbml["metaid"]}"',
+                                                f'"#{metaid}"')
+            SBMLMetadata._check(element.setAnnotation(annotation),
+                                f"the annotation of {what}")
+        SBMLMetadata.write_annotations(element, annotations)
+        if notes:
+            if not notes.lstrip().startswith("<"):
+                notes = f'<p xmlns="{XHTML_NS}">{escape(notes)}</p>'
+            SBMLMetadata._check(element.setNotes(notes), f"the notes of {what}")
+
+    @staticmethod
+    def write_rule_info(transition, metaid, info, original_rule=None):
+        '''Write the metadata of a transition.
+
+        If the rule was changed, a note with the original rule and its
+        references is added, and they are kept in an annotation of BoolDog.
+        They are not written as normal references, since those would say that
+        they describe the new rule. (Not as bqmodel:isDerivedFrom either:
+        TabularQual changes that to bqbiol:is for transitions.)
+
+        Parameters
+        ----------
+        transition : libsbml.Transition
+        metaid : str
+            The metaid of the transition.
+        info : RuleInfo
+        original_rule : str, optional
+            `info.original_rule`, with the names used in the SBML file.
+        '''
+        if info.name:
+            transition.setName(info.name)
+
+        notes = info.notes
+        if info.modified and notes:
+            # TabularQual adds the rule to the notes: not correct anymore
+            notes = re.sub(r"<p[^>]*>Level \d+:.*?</p>\s*", "", notes,
+                           flags=re.DOTALL)
+
+        SBMLMetadata.write(transition, metaid, info.annotations, notes,
+                           info.sbml)
+        transition.removeTopLevelAnnotationElement("originalRule", BOOLDOG_NS)
+        if not info.modified:
+            return
+
+        text = (f"Rule changed with BoolDog {get_pkg_version()}"
+                f"{f' ({info.change})' if info.change else ''}. "
+                f"Original rule: {original_rule}")
+        if info.original_annotations:
+            text += ". References of the original rule: " + "; ".join(
+                f"{qualifier} {', '.join(ids)}"
+                for qualifier, ids in info.original_annotations.items())
+        SBMLMetadata._check(
+            transition.appendNotes(f'<p xmlns="{XHTML_NS}">{escape(text)}</p>'),
+            f"the notes of {transition.getId()}")
+
+        change = f" change={quoteattr(info.change)}" if info.change else ""
+        references = "".join(
+            f"<booldog:reference qualifier={quoteattr(qualifier)} "
+            f"resource={quoteattr(i)}/>"
+            for qualifier, ids in info.original_annotations.items()
+            for i in ids)
+        SBMLMetadata._check(
+            transition.appendAnnotation(
+                f'<booldog:originalRule xmlns:booldog="{BOOLDOG_NS}" '
+                f'rule={quoteattr(original_rule)}{change}>{references}'
+                f'</booldog:originalRule>'),
+            f"the original rule of {transition.getId()}")
 
 
 class SBMLQualReader:
@@ -185,13 +411,22 @@ class SBMLQualReader:
         '''
 
         rules = {}
+        self.rule_info = {}
+        '''dict: Mapping of output species id to the :class:`RuleInfo` of its
+        transition.'''
         for transition in self.transitions:
             inputs, outputs = TransitionParser.parse_io(
                 transition, self.all_species)
             rule = TransitionParser.parse_function(transition,
                                                    self.all_species, inputs)
             for output in outputs:
+                if output['species'] in rules:
+                    logger.warning(
+                        "Species '%s' has more than one transition, only the "
+                        "last one is used.", output['species'])
                 rules[output['species']] = rule
+                self.rule_info[
+                    output['species']] = SBMLMetadata.read_rule_info(transition)
 
                 logger.debug("Final rule: %s : %s", output['species'], rule)
 
@@ -648,10 +883,14 @@ class SBMLQualWriter:
     '''Build and write an SBML-qual representation of a Boolean
     :class:`BoolDogModel`.
 
-    Each node becomes a qualitative species (id sanitised to alphanumerics
-    only), and each node's rule becomes a Transition with a single
-    FunctionTerm (result level 1, built from the rule via
-    :meth:`_rule_to_formula`) and a DefaultTerm of result level 0.
+    Each node becomes a qualitative species, and each rule a Transition, with
+    a FunctionTerm for the rule (result level 1) and a DefaultTerm (result level
+    0). Constant rules only have a DefaultTerm. Input nodes (with their own
+    identifier as rule) have no Transition.
+
+    Identifiers are not changed, unless they are not valid in SBML.
+    Annotations, notes, compartments and levels are written too. See
+    :meth:`SBMLMetadata.write_rule_info` for rules that were changed.
 
     Parameters
     ----------
@@ -676,22 +915,30 @@ class SBMLQualWriter:
         # mark qual as required
         doc.setPackageRequired("qual", True)
 
-        # create model
-        model = doc.createModel()
+        self.used_ids = set()
+        '''set of str: All SBML ids and metaids in use.'''
+        self.node_dict = {}
+        '''dict: Mapping of BoolDog node identifier to its SBML-qual species
+        id.'''
+        for node_id in sorted(network.nodes, key=lambda n: self._sid(n) != n):
+            # valid identifiers first, so that those are never changed
+            self.node_dict[node_id] = self._unique(self._sid(node_id))
 
-        compartment = model.createCompartment()
-        compartment.setId("c")
-        compartment.setConstant(True)
+        # create model
+        info = network.modelinfo
+        self.model = doc.createModel()
+        '''libsbml.Model: The SBML model being built.'''
+        self.model.setId(self._unique(self._sid(info.identifier)))
+        if info.name:
+            self.model.setName(info.name)
+        self._write_metadata(self.model, info)
 
         # get a QualModelPlugin object plugged in the model object.
-        self.mplugin = model.getPlugin("qual")
+        self.mplugin = self.model.getPlugin("qual")
         '''libsbml.QualModelPlugin: The 'qual' plugin of the SBML model
         being built, used to create qualitative species and transitions.'''
 
-        self.node_dict = {}
-        '''dict: Mapping of BoolDog node identifier to its sanitised
-        SBML-qual species id, populated by :meth:`_add_species`.'''
-
+        self._add_compartments()
         self._add_species()
         self._add_transitions()
 
@@ -724,161 +971,209 @@ class SBMLQualWriter:
         logger.info('Wrote Network as a Boolean model in SBML-qual to %s',
                     outfile)
 
+    @staticmethod
+    def _sid(identifier):
+        '''Make a valid SBML id: letters, digits and underscores, not
+        starting with a digit.'''
+        sid = re.sub(r"[^A-Za-z0-9_]", "_", str(identifier))
+        return f"_{sid}" if not sid or sid[0].isdigit() else sid
+
+    def _unique(self, identifier):
+        '''Add a number to an id if it is already used, and reserve it.'''
+        new, i = identifier, 1
+        while new in self.used_ids:
+            i += 1
+            new = f"{identifier}_{i}"
+        self.used_ids.add(new)
+        return new
+
+    def _metaid(self, element, sbml):
+        '''The original metaid of an element, or a new one.'''
+        return self._unique(sbml.get("metaid") or f"meta_{element.getId()}")
+
+    def _write_metadata(self, element, info):
+        '''Write the metadata of a node or model.'''
+        SBMLMetadata.write(element, self._metaid(element, info.sbml),
+                           info.annotations, info.notes, info.sbml)
+
+    def _add_compartments(self):
+        '''Create the compartments of the model, and one for the nodes that
+        have none.'''
+        self.compartment_dict = {}
+        '''dict: Mapping of compartment identifier (None for nodes without
+        one) to its SBML id.'''
+        compartments = dict(self.network.modelinfo.compartments)
+        for node in self.network.nodes.values():
+            compartments.setdefault(node.compartment, {})
+        for identifier, data in compartments.items():
+            sid = self._unique(self._sid(identifier or "c"))
+            self.compartment_dict[identifier] = sid
+            compartment = self.model.createCompartment()
+            compartment.setId(sid)
+            compartment.setConstant(data.get("constant", True))
+            if data.get("name"):
+                compartment.setName(data["name"])
+            sbml = data.get("sbml", {})
+            SBMLMetadata.write(compartment, self._metaid(compartment, sbml),
+                               data.get("annotations", {}), data.get("notes"),
+                               sbml)
+
     def _add_species(self):
-        '''Create a qualitative species for every node in :attr:`network`.
-
-        The SBML id is derived from the node identifier by lower-casing it
-        and stripping any non-alphanumeric/underscore characters (so it is
-        recorded in :attr:`node_dict`, since it may no longer match the
-        original node identifier). Each species is placed in the single
-        compartment "c", marked constant according to
-        ``network.is_constant(node)``, and named after ``node.name``.
-
-        Returns
-        -------
-        None
-        '''
+        '''Create a qualitative species for every node in :attr:`network`.'''
         for node_id, node in self.network.nodes.items():
-            node_id_sbml = re.sub(r'[\W_]+', '', node_id.lower())
             species = self.mplugin.createQualitativeSpecies()
-            species.setId(node_id_sbml)
-            species.setCompartment("c")
-            species.setConstant(self.network.is_constant(node))
-            species.setName(node.name)
-            self.node_dict[node_id] = node_id_sbml
+            species.setId(self.node_dict[node_id])
+            species.setCompartment(self.compartment_dict[node.compartment])
+            # The level of a constant species can't be set by a transition,
+            # also not to a constant.
+            species.setConstant(False)
+            if node.name != node_id or node_id != self.node_dict[node_id]:
+                species.setName(node.name)
+            if node.initial_level is not None:
+                species.setInitialLevel(node.initial_level)
+            if node.max_level is not None:
+                species.setMaxLevel(node.max_level)
+            self._write_metadata(species, node)
 
     def _add_transitions(self):
-        '''Create a Transition for every node in :attr:`network`, encoding
-        its Boolean rule.
-
-        Each transition has a single output (the node itself, with
-        transition effect "assignmentLevel"), one FunctionTerm (result
-        level 1) whose math is the node's rule converted via
-        :meth:`_rule_to_formula`, and a DefaultTerm of result level 0.
-        Transition inputs (regulator thresholds) are not currently created;
-        see the commented-out code and :meth:`_rule_to_formula`'s Notes for
-        the planned (not yet implemented) threshold support.
-
-        Returns
-        -------
-        None
+        '''Create a Transition for every node in :attr:`network` that is not
+        an input.
 
         Raises
         ------
         BoolDogSBMLException
-            If building the MathML formula for a node's rule fails (wraps
-            the underlying exception).
+            If building the formula for the rule of a node fails (wraps the
+            underlying exception).
         '''
-        for target in self.network.nodes.values():
-            rule = target.rule
-            target_id = self.node_dict[target.identifier]
+        for node_id, target in self.network.nodes.items():
+            rule = target.rule.strip()
+            info = target.rule_info
+            if rule == node_id and info is None:
+                continue
+            info = info or RuleInfo()
+            target_id = self.node_dict[node_id]
 
-            transition_id = f"tr_{target_id}"
             transition = self.mplugin.createTransition()
-            transition.setId(transition_id)
+            transition.setId(self._unique(info.transition_id
+                                          or f"tr_{target_id}"))
+            original_rule = info.original_rule and "".join(
+                f" {token} " if token in ("&", "|")
+                else self.node_dict.get(token, token)
+                for token in TOKEN_REGEX.findall(info.original_rule))
+            SBMLMetadata.write_rule_info(
+                transition, self._metaid(transition, info.sbml), info,
+                original_rule)
 
-            # Needed for future implementation of thresholds
-            input_node_dict = {} # local to this transition, links input node to threshold
-            # for parent in sorted(self.network.get_parents(target)):
-            #     parent_id = node_dict[parent]
-            #     theta_id = f"{transition_id}_{parent_id}_theta"
-            #     input_node_dict[parent] = theta_id
-            #     inp = transition.createInput()
-            #     inp.setId(theta_id)
-            #     inp.setQualitativeSpecies(parent_id)
-            #     inp.setTransitionEffect(libsbml.INPUT_TRANSITION_EFFECT_NONE)
-            #     inp.setThresholdLevel(1)
+            on_primes = self.network.primes[node_id][1]
+            is_constant = on_primes in ([], [{}])
+            transition.createDefaultTerm().setResultLevel(
+                int(is_constant and on_primes == [{}]))
 
             out = transition.createOutput()
-            out.setId(f"{transition_id}_out")
             out.setQualitativeSpecies(target_id)
             out.setTransitionEffect(
                 libsbml.OUTPUT_TRANSITION_EFFECT_ASSIGNMENT_LEVEL)
+            if is_constant:
+                continue
+
+            signs = {}
+            for prime in on_primes:
+                for parent, value in prime.items():
+                    signs.setdefault(parent, set()).add(value)
+            for parent in sorted(signs):
+                inp = transition.createInput()
+                inp.setQualitativeSpecies(self.node_dict[parent])
+                inp.setTransitionEffect(libsbml.INPUT_TRANSITION_EFFECT_NONE)
+                inp.setSign({
+                    (1, ): libsbml.INPUT_SIGN_POSITIVE,
+                    (0, ): libsbml.INPUT_SIGN_NEGATIVE,
+                }.get(tuple(signs[parent]), libsbml.INPUT_SIGN_DUAL))
 
             func = transition.createFunctionTerm()
             func.setResultLevel(1)
-
             try:
-                func.setMath(
-                    self._rule_to_formula(rule, input_node_dict))
+                func.setMath(self._rule_to_math(rule))
             except Exception as err:
                 raise BoolDogSBMLException(
-                    f"Fatal error occurred in preparing transition for {target}: '{rule}'"
+                    f"Could not write the rule of {node_id}: '{rule}'"
                 ) from err
 
-            transition.createDefaultTerm().setResultLevel(0)
+    def _rule_to_math(self, rule):
+        '''Convert a bnet-format rule to a MathML AST.
 
-    def _rule_to_formula(self, rule, input_node_dict):
-        ''' Convert a bnet-format rule to a MathML AST, as supported by
-        ``libsbml.parseL3Formula``.
+        Built directly and not with ``libsbml.parseL3Formula``, which reads
+        some names, such as PI and time, as constants.
 
         Parameters
         ----------
         rule : str
-            A Boolean rule in bnet format (using node identifiers as they
-            appear in :attr:`network`, e.g. ``"A & !B"``).
-        input_node_dict : dict
-            Currently unused by this method (reserved/accepted for the
-            planned threshold support described below, but not read here).
+            A Boolean rule in bnet format, with the node identifiers of
+            :attr:`network`.
 
         Returns
         -------
         libsbml.ASTNode
-            The MathML AST parsed from the reformatted formula (the return
-            value of ``libsbml.parseL3Formula``), suitable for
-            ``FunctionTerm.setMath``.
+            With ``level >= 1`` for each node.
 
         Raises
         ------
         KeyError
-            If an identifier token in `rule` is not a key of
-            :attr:`node_dict` (i.e. not a node of :attr:`network`).
-
-        Notes
-        -----
-
-        Tokenizes `rule` with :data:`TOKEN_REGEX` and, for each token,
-        replaces:
-
-        * `&`  with `&&`
-        * `|`  with `||`
-        * identifiers with their sanitised SBML species id
-          (``self.node_dict[tok]``)
-        * `!`, `(`, `)` are kept as-is
-
-        then parses the reassembled string with
-        ``libsbml.parseL3Formula``.
-
-        To support thresholds, we need to replace the bnet format with a
-        format supported by libsbml's parseL3Formula:
-
-        * `A`  to `(A >= theta_A)` f"({node_dict[node]} >= {input_node_dict[node]})"
-        * `!A` to `(A < theta_A)`  f"({node_dict[node]} < {input_node_dict[node]})"
-
-        This is currently NOT implemented.
+            If there is a name in `rule` that is not a node.
+        ValueError
+            If `rule` is not a valid rule.
         '''
+        tokens = TOKEN_REGEX.findall(rule)[::-1]
 
+        def operator(type_, children):
+            node = libsbml.ASTNode(type_)
+            for child in children:
+                node.addChild(child)
+            return node
 
-        tokens = TOKEN_REGEX.findall(rule)
-        output = []
+        def integer(value):
+            node = libsbml.ASTNode(libsbml.AST_INTEGER)
+            node.setValue(value)
+            return node
 
-        for tok in tokens:
+        def parse_or():
+            terms = [parse_and()]
+            while tokens and tokens[-1] == "|":
+                tokens.pop()
+                terms.append(parse_and())
+            return terms[0] if len(terms) == 1 else operator(
+                libsbml.AST_LOGICAL_OR, terms)
 
-            # --- logical operators ---
-            if tok == "&":
-                output.append(" && ")
-            elif tok == "|":
-                output.append(" || ")
+        def parse_and():
+            terms = [parse_not()]
+            while tokens and tokens[-1] == "&":
+                tokens.pop()
+                terms.append(parse_not())
+            return terms[0] if len(terms) == 1 else operator(
+                libsbml.AST_LOGICAL_AND, terms)
 
-            # preserve existing tokens
-            elif tok in ("!", "(", ")"):
-                output.append(tok)
+        def parse_not():
+            token = tokens.pop() if tokens else ""
+            if token == "!":
+                return operator(libsbml.AST_LOGICAL_NOT, [parse_not()])
+            if token == "(":
+                node = parse_or()
+                if not tokens or tokens.pop() != ")":
+                    raise ValueError("Missing ) in rule.")
+                return node
+            if token in ("", ")", "&", "|"):
+                raise ValueError(f"Unexpected {token or 'end'} in rule.")
+            if token in ("0", "1"):
+                return operator(libsbml.AST_RELATIONAL_EQ,
+                                [integer(int(token)), integer(1)])
+            name = libsbml.ASTNode(libsbml.AST_NAME)
+            name.setName(self.node_dict[token])
+            return operator(libsbml.AST_RELATIONAL_GEQ, [name, integer(1)])
 
-            # --- identifier ---
-            else:
-                output.append(self.node_dict[tok])
+        math = parse_or()
+        if tokens:
+            raise ValueError(f"Unexpected {tokens[-1]} in rule.")
+        return math
 
-        return libsbml.parseL3Formula("".join(output))
 
 ###############################
 # In
@@ -900,7 +1195,8 @@ def read_sbmlqual(file):
         per qualitative species; nodes with no associated transition get
         ``rule=None``), ``"modelinfo"`` (:class:`BoolDogModelInfo`, with
         ``identifier`` set to the SBML model id and ``source_format`` set
-        to ``"sbml-qual"``), and ``"primes"`` (``None``, since primes are
+        to ``"sbml-qual"``). Annotations, notes, compartments and levels are
+        read too, see `BoolDogNode`, `RuleInfo` and `BoolDogModelInfo`, and ``"primes"`` (``None``, since primes are
         not computed by this reader). Suitable for ``BoolDogModel(**data)``.
 
     Raises
@@ -922,7 +1218,8 @@ def read_sbmlqual(file):
 
     reader = SBMLQualReader(file)
     nodes = []
-    for node_id in reader.all_species:
+    for i, node_id in enumerate(reader.all_species):
+        species = reader.plugin.getQualitativeSpecies(i)
         if node_id in reader.rules:
             rule = reader.rules[node_id]
         else:
@@ -931,15 +1228,27 @@ def read_sbmlqual(file):
             identifier=node_id,
             rule=rule,
 
-            # additional info from SBML, for now just the name,
-            # but could be extended to include other attributes
-            # (e.g., initial value, compartment, annotations, etc.)
-            name=reader.species_names[node_id])
+            name=reader.species_names[node_id],
+            compartment=species.getCompartment() or None,
+            initial_level=(species.getInitialLevel()
+                           if species.isSetInitialLevel() else None),
+            max_level=(species.getMaxLevel()
+                       if species.isSetMaxLevel() else None),
+            rule_info=reader.rule_info.get(node_id),
+            **SBMLMetadata.read(species))
         nodes.append(node)
 
     modelinfo = BoolDogModelInfo(identifier=reader.model_id,
                                  source=file,
-                                 source_format="sbml-qual")
+                                 source_format="sbml-qual",
+                                 name=reader.model.getName() or None,
+                                 **SBMLMetadata.read(reader.model))
+    for i in range(reader.model.getNumCompartments()):
+        compartment = reader.model.getCompartment(i)
+        modelinfo.compartments[compartment.getId()] = {
+            "name": compartment.getName() or None,
+            "constant": compartment.getConstant(),
+            **SBMLMetadata.read(compartment)}
 
     return {"nodes": nodes, "modelinfo": modelinfo, "primes": None}
 

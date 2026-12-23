@@ -109,6 +109,41 @@ The TabularQual format is a more user-friendly way to represent the same informa
 TabularQual is supported by internally converting the TabularQaul spreadsheet to an SBML-qual file,
 and parsing the SBML-qual file to extract the relevant information.
 
+Metadata
+~~~~~~~~
+
+Annotations, notes, compartments and levels are read from SBML-qual, and
+written by :py:meth:`~booldog.BoolDogModel.to_sbmlqual`. The metadata of a node
+is separate from the metadata of its rule (the *transition* in SBML-qual):
+
+.. code:: python
+
+   node = model.nodes["PP2C"]
+   node.annotations            # {"is": ["https://identifiers.org/..."]}
+   node.rule_info.annotations  # {"isDescribedBy": ["https://identifiers.org/pubmed:..."]}
+
+   model.find_by_annotation("pubmed:1234567")  # {"PP2C": ["rule"]}
+
+References of a rule do not describe a new rule. If a rule is changed (with
+``update_node``, ``modify_network`` or ``fix_nodes``), and not only written in
+another way, they are kept as references of the original rule. The new rule can
+have its own references:
+
+.. code:: python
+
+   model.update_node("PP2C", "PP2C_p & !PYL",
+                     annotations={"isDescribedBy": ["pubmed:1234567"]})
+   node.rule_info.modified              # True
+   node.rule_info.original_rule
+   node.rule_info.original_annotations
+
+In SBML-qual, a changed rule has a note with the original rule and its
+references. They are also kept in an annotation of BoolDog, so that they are
+there when BoolDog reads the file again.
+
+Only one transition per node is supported. If there are more, the last one is
+used, with a warning.
+
 Sources
 -------
 * Chaouiya, C., Bérenguier, D., Keating, S. M., Naldi, A., Van Iersel, M. P., Rodriguez, N., ... & Helikar, T. (2013). SBML qualitative models: a model representation format and infrastructure to foster interactions between qualitative modelling formalisms and tools. BMC systems biology, 7(1), 135. `https://doi.org/10.1186/1752-0509-7-135 <https://doi.org/10.1186/1752-0509-7-135>`_

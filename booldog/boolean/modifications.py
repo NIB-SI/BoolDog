@@ -7,14 +7,35 @@ import logging
 import re
 
 from pyboolnet.boolean_normal_forms import primes2mindnf
+from pyboolnet.external.bnet2primes import bnet_text2primes
 from pyboolnet.prime_implicants import (create_variables, find_constants,
                                         find_successors, percolate,
                                         remove_variables)
 
 from booldog.utils import ExtendedEnum
-from booldog.classes import BoolDogNode
+from booldog.classes import BoolDogNode, RuleInfo
 
 logger = logging.getLogger(__name__)
+
+def _names_in_rule(rule):
+    '''Set of the node names in a rule in bnet form.'''
+    return set(re.split(r"[\s!&|()]+", rule)) - {"", "0", "1"}
+
+
+def _same_logic(rule, other):
+    '''Whether two rules in bnet form are logically the same.'''
+    if rule == other:
+        return True
+    names = _names_in_rule(rule) | _names_in_rule(other)
+    # names that can't clash with those of the nodes
+    new = {name: f"v{i}" for i, name in enumerate(sorted(names))}
+    lines = [f"{name}, {name}" for name in new.values()]
+    for target, text in (("rule", rule), ("other", other)):
+        text = re.sub(r"[^\s!&|()]+", lambda m: new.get(m[0], m[0]), text)
+        lines.append(f"{target}, {text}")
+    primes = bnet_text2primes("\n".join(lines))
+    return primes["rule"] == primes["other"]
+
 
 class ModificationTypes(ExtendedEnum):
     '''Types of modifications to the Boolean network.
@@ -284,9 +305,7 @@ class BooleanNetworkModificationMixin():
             Rule to define update of `node_id`, in bnet form. All nodes in
             `rule` need to be defined in Network.
         name : str, optional
-            Not currently used by this method (the created `BoolDogNode`
-            is constructed without a `name`, so it falls back to
-            `node_id`; see `BoolDogNode.__post_init__`).
+            Name of the new node. Defaults to `node_id`.
 
         Returns
         ----------
@@ -304,7 +323,8 @@ class BooleanNetworkModificationMixin():
         if node_id in self.nodes:
             raise ValueError(f"{node_id} is already present in Network.")
 
-        self.nodes[node_id] = BoolDogNode(identifier=node_id, rule=rule)
+        self.nodes[node_id] = BoolDogNode(identifier=node_id, rule=rule,
+                                          name=name)
 
         create_variables(self.primes, {node_id: rule})
 
@@ -317,7 +337,8 @@ class BooleanNetworkModificationMixin():
     def update_node(self,
                     node_id,
                     rule,
-                    modification_type=ModificationTypes.UPDATE):
+                    modification_type=ModificationTypes.UPDATE,
+                    annotations=None):
         '''
         Update (overwrite) the logic rule defining the update of `node_id`.
         `node_id` must already exist in the network; use `add_node` to add
@@ -334,6 +355,9 @@ class BooleanNetworkModificationMixin():
             The modification type recorded in the audit trail
             (`self.modifications`) for this change. Defaults to
             `ModificationTypes.UPDATE`.
+        annotations : dict, optional
+            References for the new rule, as {qualifier: [identifier, ...]},
+            e.g. ``{"isDescribedBy": ["pubmed:123"]}``.
 
         Returns
         ----------
@@ -349,22 +373,105 @@ class BooleanNetworkModificationMixin():
         If `rule` is identical to the node's current rule, a warning is
         logged and no update (and no audit-trail entry) is made.
 
+        If the old rule has metadata (`BoolDogNode.rule_info`) and the new one
+        is logically different, the original rule and its annotations are kept
+        there as such, and are written as such by `to_sbmlqual`. Changing the
+        rule back to the original one undoes this.
+
         This is a wrapper for pyboolnet.prime_implicants.create_variables.
         '''
         if node_id not in self.nodes:
             raise ValueError(f"{node_id} is not present in Network. To add a new node, use add_node().")
 
         if self.nodes[node_id].rule == rule:
+            if annotations:
+                self._update_rule_info(self.nodes[node_id], rule, annotations)
+                return
             logger.warning("Rule for node '%s' is already '%s'. No update performed.", node_id, rule)
             return
 
         create_variables(self.primes, {node_id: rule})
 
+        self._update_rule_info(self.nodes[node_id], rule, annotations)
         self.nodes[node_id].rule = rule
 
         self._update_model_object(uncache_primes=False) # create_variables already updated primes
 
         self._track_network_modifications(modification_type, node_id, rule=rule)
+
+    @staticmethod
+    def _update_rule_info(node, rule, annotations=None):
+        '''Update `node.rule_info` for a new rule, before the rule is changed.
+
+        Parameters
+        ----------
+        node : BoolDogNode
+            The node, with its old rule.
+        rule : str
+            The new rule.
+        annotations : dict, optional
+            References for the new rule.
+        '''
+        annotations = {qualifier: [ids] if isinstance(ids, str) else list(ids)
+                       for qualifier, ids in (annotations or {}).items()}
+        info = node.rule_info
+        if info is None:
+            if annotations:
+                node.rule_info = RuleInfo(annotations=annotations)
+            return
+
+        if not _same_logic(node.rule, rule):
+            if not info.modified:
+                info.original_rule = node.rule
+                info.original_annotations = info.annotations
+                info.annotations = {}
+            elif _same_logic(info.original_rule, rule):
+                info.annotations = info.original_annotations
+                info.original_annotations = {}
+                info.original_rule = None
+            elif info.annotations:
+                logger.warning(
+                    "Removed the annotations that were given for the previous "
+                    "rule of %s.", node.identifier)
+                info.annotations = {}
+            info.change = None
+
+        for qualifier, ids in annotations.items():
+            present = info.annotations.setdefault(qualifier, [])
+            present.extend(i for i in ids if i not in present)
+
+    def find_by_annotation(self, identifier):
+        '''Find nodes by a reference in the annotations of the node or its
+        rule.
+
+        Parameters
+        ----------
+        identifier : str
+            The full identifier, or the last part of it, e.g.
+            ``"https://identifiers.org/pubmed:123"``, ``"pubmed:123"`` or
+            ``"123"``.
+
+        Returns
+        -------
+        dict of str to list of str
+            For each node with this reference, where it was found:
+            ``"node"``, ``"rule"`` and/or ``"original rule"``.
+        '''
+        def has(annotations):
+            return any(
+                i == identifier or i.endswith(("/" + identifier, ":" + identifier))
+                for ids in annotations.values() for i in ids)
+
+        found = {}
+        for node_id, node in self.nodes.items():
+            info = node.rule_info or RuleInfo()
+            where = [name for name, annotations in (
+                ("node", node.annotations), ("rule", info.annotations),
+                ("original rule", info.original_annotations))
+                     if has(annotations)]
+            if where:
+                found[node_id] = where
+        return found
 
     def fix_nodes(self, values, simplify=True, remove=False):
         '''
@@ -431,7 +538,7 @@ class BooleanNetworkModificationMixin():
             def uses_constant(node_id):
                 # Also by name only, e.g. B in "A | A & B".
                 return after[node_id] != before[node_id] or constants.intersection(
-                    re.split(r"[\s!&|()]+", self.nodes[node_id].rule))
+                    _names_in_rule(self.nodes[node_id].rule))
 
             rules.update(primes2mindnf(
                 {node_id: after[node_id] for node_id in self.nodes
@@ -442,6 +549,10 @@ class BooleanNetworkModificationMixin():
                 logger.info("Rule of %s: '%s' -> '%s'", node_id,
                             model.nodes[node_id].rule, rule)
                 model.update_node(node_id, rule)
+                info = model.nodes[node_id].rule_info
+                if info is not None and info.modified:
+                    info.change = "fixed nodes: " + ", ".join(
+                        f"{node}={int(value)}" for node, value in values.items())
 
         if remove:
             constants = sorted(find_constants(model.primes))

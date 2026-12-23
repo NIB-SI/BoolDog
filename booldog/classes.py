@@ -1,11 +1,45 @@
 '''Plain dataclasses used throughout `booldog`: `BoolDogNode` (a single node's
-identifier/name/rule) and `BoolDogModelInfo` (model metadata). A
+identifier/name/rule and metadata), `RuleInfo` (metadata of a rule) and
+`BoolDogModelInfo` (model metadata). A
 `booldog.network.BoolDogModel` network is fundamentally a dict of
 `BoolDogNode` objects, keyed by identifier.
 '''
 
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
+
+@dataclass
+class RuleInfo():
+    '''Where the rule of a node comes from. In SBML-qual, this is the metadata
+    of the transition.
+
+    If the rule is changed, `annotations` move to `original_annotations`, since
+    they describe the original rule and not the new one.'''
+
+    annotations: Dict[str, List[str]] = field(default_factory=dict)
+    '''References that describe the rule, as {qualifier: [identifier, ...]},
+    e.g. ``{"isDescribedBy": ["https://identifiers.org/pubmed:123"]}``.
+    Qualifiers are from bqbiol, or start with ``"bqmodel:"``.'''
+    notes: Optional[str] = None
+    '''Notes, as plain text or as in the SBML file (XHTML).'''
+    transition_id: Optional[str] = None
+    '''The identifier of the SBML-qual transition.'''
+    name: Optional[str] = None
+    '''The name of the SBML-qual transition.'''
+    original_rule: Optional[str] = None
+    '''The rule before it was changed. None if it was not changed.'''
+    original_annotations: Dict[str, List[str]] = field(default_factory=dict)
+    '''The `annotations` of the original rule.'''
+    change: Optional[str] = None
+    '''How the rule was changed, if known, e.g. ``"fixed nodes: A=1"``.'''
+    sbml: dict = field(default_factory=dict, repr=False)
+    '''Other parts of the SBML element, to write them back unchanged.'''
+
+    @property
+    def modified(self):
+        '''bool : whether the rule differs from the original one.'''
+        return self.original_rule is not None
+
 
 @dataclass
 class BoolDogNode():
@@ -18,6 +52,21 @@ class BoolDogNode():
     # optional attributes
     name: Optional[str] = None
     '''The (optional) name of the node. Defaults to `identifier` if not given.'''
+    annotations: Dict[str, List[str]] = field(default_factory=dict)
+    '''References that describe the node (not its rule), as
+    {qualifier: [identifier, ...]}, see `RuleInfo.annotations`.'''
+    notes: Optional[str] = None
+    '''Notes on the node, as plain text or as in the SBML file (XHTML).'''
+    compartment: Optional[str] = None
+    '''The identifier of the compartment.'''
+    initial_level: Optional[int] = None
+    '''The initial level in the SBML file. Not used in simulations.'''
+    max_level: Optional[int] = None
+    '''The maximum level in the SBML file.'''
+    rule_info: Optional[RuleInfo] = None
+    '''Where the rule comes from, or None if that is not known.'''
+    sbml: dict = field(default_factory=dict, repr=False)
+    '''Other parts of the SBML element, to write them back unchanged.'''
 
     def __post_init__(self):
         '''Default `name` to `identifier` if `name` was not given (falsy).'''
@@ -44,8 +93,16 @@ class BoolDogModelInfo():
     '''The exchange format the model was read from (e.g. "bnet", "primes",
     "sbml-qual"), as recorded by the corresponding `booldog.io` reader.'''
     notes: Optional[str] = None
-    '''Free-text notes about the model. Not currently set or read anywhere
-    else in the package.'''
+    '''Notes about the model, as plain text or as in the SBML file (XHTML).'''
+    name: Optional[str] = None
+    '''The name of the model.'''
+    annotations: Dict[str, List[str]] = field(default_factory=dict)
+    '''References that describe the model, see `RuleInfo.annotations`.'''
+    compartments: Dict[str, dict] = field(default_factory=dict)
+    '''The compartments in the SBML file, by identifier.'''
+    sbml: dict = field(default_factory=dict, repr=False)
+    '''Other parts of the SBML element (e.g. the creators), to write them back
+    unchanged.'''
 
     def __post_init__(self):
         '''Default `identifier` to "BoolDogModel" if not given (falsy).'''
