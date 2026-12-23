@@ -107,9 +107,12 @@ class ContinuousMixin:
             Defaults to `scipy.integrate.solve_ivp` itself.
         max_step : float, optional
             Largest time step the solver may take. Default 0.01, which gives
-            smooth curves but many time-points. Larger values (up to
-            `numpy.inf`, no limit) are faster for long simulations or large
-            networks.
+            smooth curves but many time-points. Larger values are faster for
+            long simulations or large networks, but should be at most about
+            a tenth of the shortest life-time (`tau`) to be accurate. With no
+            limit (`numpy.inf`), use a solver with stricter tolerances, e.g.
+            ``functools.partial(solve_ivp, rtol=1e-8, atol=1e-11)``. See
+            ``benchmarks/README.md`` for a comparison.
 
         Other Parameters
         ----------------

@@ -1,6 +1,7 @@
 '''
 Test continuous/semi-quantitative simulation (booldog.continuous).
 '''
+import functools
 import itertools
 import os
 import tempfile
@@ -497,6 +498,36 @@ class TestContinuousSimulation(unittest.TestCase):
                     t_max=1, transform="boolecube", solver=solver, **kwargs)
                 self.assertEqual(solver.call_args.kwargs["max_step"], expected)
 
+    def test_max_step_accuracy(self):
+        '''With steep Hill functions, max_step=0.1 is accurate, for a model
+        that oscillates and one that settles (#44). Without a limit, the
+        default tolerances of the solver are not enough. See
+        benchmarks/max_step_accuracy.py for the full comparison.'''
+        reference = functools.partial(solve_ivp, method="DOP853", rtol=1e-10,
+                                      atol=1e-12)
+        for path in (BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE,
+                     BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE):
+            model = BoolDogModel.from_bnet(path)
+
+            def end_state(**kwargs):
+                return model.continuous_simulation(
+                    t_max=40, n=6,
+                    initial_state={"default": 0, "ABA": 1, "PP2C_basal": 0.25,
+                                   "PP2C_p": 0.25, "PP2C": 0.25},
+                    node_events=[{"time": 0, "node": node, "value": value,
+                                  "duration": 40}
+                                 for node, value in (("ABA", 1),
+                                                     ("PP2C_basal", 0.25))],
+                    **kwargs).y[-1]
+
+            with self.subTest(path):
+                expected = end_state(solver=reference, max_step=np.inf)
+                np.testing.assert_allclose(end_state(max_step=0.1), expected,
+                                           atol=1e-4)
+                if path == BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE:
+                    error = np.abs(end_state(max_step=np.inf) - expected)
+                    self.assertGreater(error.max(), 1e-3)
+
     def test_edge_events_not_implemented(self):
         '''edge_events raise instead of being silently ignored (#24).'''
         with self.assertRaises(NotImplementedError):
@@ -624,6 +655,88 @@ class TestContinuousSimulation(unittest.TestCase):
                         self.assertEqual(line.get_linewidth(), 1.5)
                         self.assertEqual(line.get_linestyle(), ":")
                 matplotlib.pyplot.close(fig)
+
+
+class TestBehaviour(unittest.TestCase):
+    '''Detecting settled and oscillating simulations (#42).'''
+
+    def simulate(self, path, t_max=120, events=(), **kwargs):
+        '''Sustained ABA from t=20, with PP2C_basal held at 0.25.'''
+        model = BoolDogModel.from_bnet(path)
+        return model.continuous_simulation(
+            t_max=t_max, max_step=0.1,
+            node_events=[{"time": 0, "node": "PP2C_basal", "value": 0.25,
+                          "duration": t_max},
+                         {"time": 20, "node": "ABA", "value": 1,
+                          "duration": t_max - 20}, *events],
+            initial_state={"default": 0, "PP2C_basal": 0.25, "PP2C_p": 0.25,
+                           "PP2C": 0.25}, **kwargs)
+
+    def test_oscillating(self):
+        '''Period and amplitude match those of the reference solution in
+        benchmarks/results/max_step_accuracy.tsv.'''
+        behaviour = self.simulate(
+            BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE).behaviour()
+        self.assertEqual(behaviour.status, "oscillating")
+        self.assertEqual(behaviour.since, 20)
+        self.assertAlmostEqual(behaviour.period["RD29"], 7.023, delta=0.05)
+        self.assertAlmostEqual(behaviour.amplitude["RD29"], 0.732, delta=0.005)
+        self.assertNotIn("ABA", behaviour.unsettled)
+        self.assertNotIn("PP2C_basal", behaviour.unsettled)
+
+    def test_settled(self):
+        behaviour = self.simulate(
+            BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE).behaviour()
+        self.assertEqual(behaviour.status, "settled")
+        self.assertEqual(behaviour.unsettled, [])
+        self.assertEqual(behaviour.period, {})
+
+    def test_too_short(self):
+        '''Too few cycles, and a steady state that is not reached yet.'''
+        for path in (BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE,
+                     BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE):
+            with self.subTest(path):
+                behaviour = self.simulate(path, t_max=24).behaviour()
+                self.assertEqual(behaviour.status, "not settled")
+                self.assertIn("PP2C", behaviour.unsettled)
+
+    def test_only_after_last_event(self):
+        '''A settled model that was perturbed just before the end.'''
+        behaviour = self.simulate(
+            BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE,
+            events=[{"time": 119, "node": "RD29", "value": 0}]).behaviour()
+        self.assertEqual(behaviour.status, "not settled")
+        self.assertEqual(behaviour.since, 119)
+        self.assertEqual(behaviour.unsettled, ["RD29"])
+
+    def test_slow_node_is_not_settled(self):
+        '''A slow node changes little, but is far from its target.'''
+        for kwargs in ({"tau": 1e4}, {"transform": "squad", "gamma": 1e-4}):
+            with self.subTest(**kwargs):
+                model = BoolDogModel.from_bnet("A, 0")
+                result = model.continuous_simulation(
+                    t_max=5, max_step=0.1, initial_state=0.5, **kwargs)
+                self.assertEqual(result.behaviour().status, "not settled")
+
+    def test_damped_oscillation_is_not_a_cycle(self):
+        '''A negative feedback loop with a slowly decreasing amplitude.'''
+        model = BoolDogModel.from_bnet("A, !C\nB, A\nC, B")
+        result = model.continuous_simulation(
+            t_max=40, max_step=0.1, n=3.5,
+            initial_state={"A": 1, "B": 0, "C": 0})
+        behaviour = result.behaviour()
+        self.assertEqual(behaviour.status, "not settled")
+        self.assertEqual(behaviour.unsettled, ["A", "B", "C"])
+        self.assertEqual(behaviour.period, {})
+        # there are enough peaks, it is their height that differs
+        self.assertEqual(result.behaviour(cycle_tol=10).status, "oscillating")
+
+    def test_independent_of_later_use_of_ode_system(self):
+        '''The ODE system can be reused with other nodes held.'''
+        result = self.simulate(BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE,
+                               t_max=24)
+        result.ode_system.update(off_nodes=range(len(result.network)))
+        self.assertEqual(result.behaviour().status, "not settled")
 
 
 if __name__ == '__main__':

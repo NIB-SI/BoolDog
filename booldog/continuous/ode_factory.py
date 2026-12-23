@@ -167,6 +167,13 @@ class ODE():
     `scipy.integrate.solve_ivp` stops integration as soon as it
     triggers.'''
 
+    @property
+    def time_scale(self):
+        '''ndarray : per node, the factor between its rate of change and its
+        distance from the value it is moving towards. 1 unless a subclass
+        defines it.'''
+        return np.ones(self.n)
+
     def update(self, off_nodes=None):
         ''' Recompute and reset `self.dxdt`.
 
@@ -283,6 +290,11 @@ class BooleCubeODE(ODE):
         self.dxdt = self._get_system()
         '''function : the ODE system's right-hand side, dx/dt = f(t, x)'''
 
+
+    @property
+    def time_scale(self):
+        '''ndarray : life-time of the species, `param_tau`.'''
+        return self.param_tau
 
     def hill(self, x_array):
         '''Hill-function transform of a state vector.
@@ -594,6 +606,13 @@ class SquadODE(ODE):
 
         self.dxdt = self._get_system()
         '''function : the ODE system's right-hand side, dx/dt = f(t, x)'''
+
+    @property
+    def time_scale(self):
+        '''ndarray : inverse of the decay rate, ``1 / param_gamma`` (1 for
+        nodes that do not decay).'''
+        no_decay = self.param_gamma == 0
+        return 1 / np.where(no_decay, 1, self.param_gamma)
 
     def _omega(self, x):
         '''

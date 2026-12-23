@@ -1,0 +1,14 @@
+# module_fixes_feedback_escape: reduced from pss-2026-12-18-module-selection-model-with-model-fixes.bnet
+# constant 1 and inlined (PSS inputs never consumed): ['PYL_p', 'SnRK2_p', 'ABF_p']
+# background: s_TORC1_cyt_ca=0, s_MYC2_nuc_pa=0, s_SPCH_cyt_pa=0, s_DELLA_cyt_pa=0, s_CPK3_cyt_pa=1, s_CPK27_cyt_pa=0, s_CDPK_cyt_pa=0, s_BRAHMA_cyt_pa=0
+# curation (BoolDog modify_network): ['ckn_feedback', 'pp2c_escape']
+targets, factors
+ABA, ABA
+PYL, ABA
+PP2C_p, PP2C_basal | ABF_nuc
+PP2C, PP2C_p & (!PYL | ABF_nuc)
+SnRK2, !PP2C
+ABF, SnRK2
+ABF_nuc, ABF
+RD29, ABF_nuc
+PP2C_basal, PP2C_basal
