@@ -551,6 +551,49 @@ class TestContinuousSimulation(unittest.TestCase):
             t_min=0, t_max=1, initial_state=0, ode_system=ode)
         self.assertIs(result.ode_system, ode)
 
+    def test_reused_ode_system_releases_held_nodes(self):
+        '''A node held until after the end of a simulation is not held in the
+        next one with the same ODE system (#51).'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        knockout = {"time": 1, "node": "A", "value": 0, "duration": 10}
+        for transform in transforms:
+            with self.subTest(transform=transform):
+                ode = model.transform_bool_to_continuous(transform)
+                settings = {"ode_system": ode, "initial_state": 0, "t_max": 5,
+                            "max_step": 0.1}
+                first = model.continuous_simulation(**settings)
+                held = model.continuous_simulation(node_events=knockout,
+                                                   **settings)
+                again = model.continuous_simulation(**settings)
+                self.assertEqual(held.y[-1][model.index["A"]], 0)
+                np.testing.assert_array_equal(first.y, again.y)
+
+    def test_reused_ode_system_after_error(self):
+        '''Held nodes are also released if a simulation fails.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        ode = model.transform_bool_to_continuous()
+        events = [{"time": 1, "node": "A", "value": 0, "duration": 10},
+                  {"time": 2, "node": "unknown", "value": 0}]
+        with self.assertRaises(KeyError):
+            model.continuous_simulation(node_events=events, ode_system=ode,
+                                        t_max=5)
+        self.assertEqual(ode.off_nodes, set())
+
+    def test_off_nodes_set_by_user_are_kept(self):
+        '''Nodes held with ODE.update stay held, also when an event holds
+        and releases another node.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        ode = model.transform_bool_to_continuous()
+        a, b = model.index["A"], model.index["B"]
+        ode.update(off_nodes=[a])
+        event = {"time": 1, "node": "B", "value": 0, "duration": 1}
+        for _ in range(2):
+            result = model.continuous_simulation(
+                node_events=event, ode_system=ode, t_max=5,
+                initial_state={"A": 0.3, "B": 0})
+            np.testing.assert_array_equal(result.y[:, a], 0.3)
+            self.assertEqual(ode.off_nodes, {a})
+
     def test_export(self):
         '''export() writes the transform name and node list to the output
         file.'''

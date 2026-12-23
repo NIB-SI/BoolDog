@@ -96,7 +96,10 @@ class ContinuousMixin:
             description of format.
         ode_system : None or booldog.continuous.ode_factory.ODE, optional
             If none, the ODE is created with
-            `transform_bool_to_continuous`.
+            `transform_bool_to_continuous`. An `ode_system` can be reused for
+            several simulations: nodes held by `node_events` are released
+            when the simulation ends. Nodes held with `ode_system.update`
+            stay constant, except when set by an event.
         solver : callable, optional
             ODE solver with a `scipy.integrate.solve_ivp`-compatible
             signature (`fun`, `t_span`, `y0`, `events`, `args`,
@@ -222,70 +225,80 @@ class ContinuousMixin:
 
         # nodes currently held constant -> number of the event holding them
         held = {}
+        # nodes that were already held constant in the ODE system
+        always_held = set(ode_system.off_nodes)
         logger.info("Status: Start")
-        for event_t in sorted(events_d.keys()):
+        try:
+            for event_t in sorted(events_d.keys()):
 
-            # Times that should be equal can differ by a rounding error (e.g.
-            # 0.1 + 0.2 and 0.3). The solver would step over such an event, so
-            # apply it without integrating.
-            if not (all_results and np.isclose(event_t, t_min, rtol=1e-12,
-                                               atol=1e-12)):
-                result = solver(
-                    fun=ode_system.dxdt,
-                    t_span=(t_min, t_max),
-                    y0=initial_state_array,
-                    events=ode_system.event_function,
-                    args=(event_t, ),
-                    max_step=max_step,
-                )
+                # Times that should be equal can differ by a rounding error (e.g.
+                # 0.1 + 0.2 and 0.3). The solver would step over such an event, so
+                # apply it without integrating.
+                if not (all_results and np.isclose(event_t, t_min, rtol=1e-12,
+                                                   atol=1e-12)):
+                    result = solver(
+                        fun=ode_system.dxdt,
+                        t_span=(t_min, t_max),
+                        y0=initial_state_array,
+                        events=ode_system.event_function,
+                        args=(event_t, ),
+                        max_step=max_step,
+                    )
 
-                all_results.append(result)
-                current_t = result.t[-1]
+                    all_results.append(result)
+                    current_t = result.t[-1]
 
-                if (result.status == 0) or (current_t == t_max):
-                    logger.info("Status: End")
-                    break
+                    if (result.status == 0) or (current_t == t_max):
+                        logger.info("Status: End")
+                        break
 
-                t_min = current_t
-                initial_state_array = result.y[:, -1].copy()
+                    t_min = current_t
+                    initial_state_array = result.y[:, -1].copy()
 
-            s = f"Status: Event at {t_min}:\n"
+                s = f"Status: Event at {t_min}:\n"
 
-            previously_held = set(held)
+                previously_held = set(held)
 
-            # End perturbations first, so that a new one can start on the same
-            # node. Skip those that were replaced by a more recent one.
-            for i in events_d[event_t]["end"]:
-                node = node_events[i]["node"]
-                if held.get(node) == i:
-                    del held[node]
-                    s += f"        {node} -> released\n"
+                # End perturbations first, so that a new one can start on the same
+                # node. Skip those that were replaced by a more recent one.
+                for i in events_d[event_t]["end"]:
+                    node = node_events[i]["node"]
+                    if held.get(node) == i:
+                        del held[node]
+                        s += f"        {node} -> released\n"
 
-            for node, i in events_d[event_t]["start"].items():
-                value = node_events[i]["value"]
-                duration = node_events[i].get("duration", 0)
-                initial_state_array[self.index[node]] = value
-                if duration > 0:
-                    held[node] = i
-                s += f"{node:>10} -> {value:.2f} (duration {duration:g})\n"
+                for node, i in events_d[event_t]["start"].items():
+                    value = node_events[i]["value"]
+                    duration = node_events[i].get("duration", 0)
+                    initial_state_array[self.index[node]] = value
+                    if duration > 0:
+                        held[node] = i
+                    s += f"{node:>10} -> {value:.2f} (duration {duration:g})\n"
 
-            if set(held) != previously_held:
-                # dx/dt of held nodes is 0
-                ode_system.update(
-                    off_nodes={self.index[node] for node in held})
-            logger.info(s)
+                if set(held) != previously_held:
+                    # dx/dt of held nodes is 0
+                    ode_system.update(
+                        off_nodes=always_held | {self.index[node]
+                                                 for node in held})
+                logger.info(s)
 
-        combined_t = np.concatenate([result.t for result in all_results])
-        combined_y = np.concatenate([result.y for result in all_results],
-                                    axis=1).T
+            combined_t = np.concatenate([result.t for result in all_results])
+            combined_y = np.concatenate([result.y for result in all_results],
+                                        axis=1).T
 
-        result = ContinuousSimulationResult(
-            self,
-            combined_t,
-            combined_y,
-            ode_system,
-            node_events=node_events,
-            edge_events=edge_events,
-        )
+            result = ContinuousSimulationResult(
+                self,
+                combined_t,
+                combined_y,
+                ode_system,
+                node_events=node_events,
+                edge_events=edge_events,
+            )
+
+        finally:
+            # Release nodes that are still held, so that the ODE system can be
+            # reused.
+            if ode_system.off_nodes != always_held:
+                ode_system.update(off_nodes=always_held)
 
         return result

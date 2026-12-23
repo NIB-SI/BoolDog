@@ -134,6 +134,9 @@ class ODE():
         '''booldog.BoolDogModel : the underlying Boolean network.'''
         self.transform = transform
         '''str : name of the transform used to build this ODE system.'''
+        self.off_nodes = set()
+        '''set of int : indices of the nodes held constant, set with
+        `update`.'''
 
         logger.info("Creating ODE system for %s.", transform)
 
@@ -177,7 +180,8 @@ class ODE():
             List of node **indices** to set derivative to 0,
             i.e. these nodes will remain constant in simulation.
         '''
-        self.dxdt = self._get_system(off_nodes=off_nodes)
+        self.off_nodes = set() if off_nodes is None else set(off_nodes)
+        self.dxdt = self._get_system(off_nodes=self.off_nodes)
 
 
 ##############################
