@@ -149,7 +149,7 @@ class ContinuousMixin:
             The node events are passed as a list of dictionaries defining each
             event. Dictionary keys are:
 
-            - `time`: time at which the event occurs
+            - `time`: time at which the event occurs, not before `t_min`
             - `node`: name of node which is perturbed
             - `value`:  value to which the node is set
             - `duration`: (optional) duration for which the node is fixed \
@@ -217,6 +217,12 @@ class ContinuousMixin:
         events_d = defaultdict(lambda: {"start": {}, "end": []})
 
         for i, node_event in enumerate(node_events):
+            # the solver would never reach it, nor any later event
+            if node_event["time"] < t_min:
+                raise ValueError(
+                    f"The event for node {node_event['node']} at time "
+                    f"{node_event['time']} is before the start of the "
+                    f"simulation (t_min={t_min}).")
             events_d[node_event["time"]]["start"][node_event["node"]] = i
             if node_event.get("duration", 0) > 0:
                 perturb_end = node_event["time"] + node_event["duration"]

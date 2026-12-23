@@ -599,6 +599,23 @@ class TestContinuousSimulation(unittest.TestCase):
                 self.assertEqual(held.y[-1][model.index["A"]], 0)
                 np.testing.assert_array_equal(first.y, again.y)
 
+    def test_event_before_t_min_raises(self):
+        '''Events before the start are refused, and not skipped together with
+        all later events (#53). An event at the start is fine.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        def simulate(time, t_min):
+            hold = {"node": "A", "value": 0, "duration": 100}
+            return model.continuous_simulation(
+                node_events=[{**hold, "time": time}, {**hold, "time": 8}],
+                t_min=t_min, t_max=20, max_step=0.1)
+        for time, t_min in ((-1, 0), (4, 5)):
+            with self.subTest(time=time, t_min=t_min):
+                with self.assertRaisesRegex(ValueError, "A at .*t_min"):
+                    simulate(time, t_min)
+        for time, t_min in ((0, 0), (5, 5), (-1, -1)):
+            with self.subTest(time=time, t_min=t_min):
+                self.assertEqual(simulate(time, t_min).y[-1][0], 0)
+
     def test_reused_ode_system_after_error(self):
         '''Held nodes are also released if a simulation fails.'''
         model = BoolDogModel.from_bnet("A, !B\nB, B")
