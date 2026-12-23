@@ -138,7 +138,7 @@ class ODE():
         '''set of int : indices of the nodes held constant, set with
         `update`.'''
 
-        logger.info("Creating ODE system for %s.", transform)
+        logger.debug("Creating ODE system for %s.", transform)
 
     def event_function(self, t, x, event_t, *args):
         '''Event function for `events` of `scipy.integrate.solve_ivp`.

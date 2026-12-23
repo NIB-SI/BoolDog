@@ -2,6 +2,9 @@
 optional `py4cytoscape <https://py4cytoscape.readthedocs.io/>`_ dependency.
 '''
 
+import logging
+import sys
+
 from booldog.resources import cytoscape_style_xml
 from booldog.utils.decorators import silence_stdout
 from booldog.utils.optional import import_optional, require_optional
@@ -12,26 +15,55 @@ if p4c is not None:
 
 # ---- Utility functions ------------------------------------------------------
 
-def silence_p4c_loggers():
-    """Raise the log level of py4cytoscape's loggers to CRITICAL.
+_P4C_ORIGINAL = {}
 
-    Silences the informational/warning messages that py4cytoscape emits by
-    default, so that BoolDog's own logging output is not cluttered.
+def silence_py4cytoscape(silence=True):
+    """Hide (or show again) the console output of py4cytoscape.
+
+    py4cytoscape prints the text of every error it raises, also if the error
+    is handled, and prints progress messages in notebooks. Its log of every
+    request also reaches the console if the root logger has a handler, e.g.
+    after `logging.basicConfig`.
+
+    Parameters
+    ----------
+    silence : bool, default True
+        True to hide the console output, False to show it as py4cytoscape
+        does by default, e.g. for debugging.
 
     Notes
     -----
-    Called automatically at import time (if py4cytoscape is available).
+    Called automatically at import time (if py4cytoscape is available). Errors
+    are still raised, and py4cytoscape's log file
+    (``logs/py4cytoscape.log`` in the working directory) still gets
+    everything. Based on the function of the same name in skm-tools.
     """
-    import logging
-    loggers = [
-        logging.getLogger("py4..."),
-        logging.getLogger("py4...S"),
-    ]
-    for logger in loggers:
-        logger.setLevel(logging.CRITICAL)
+    # show_error (text of errors) and narrate (progress) use print, and are
+    # imported into many modules of py4cytoscape, so replace them in each.
+    for module_name, module in list(sys.modules.items()):
+        if module is None or module_name.partition(".")[0] != "py4cytoscape":
+            continue
+        for name in ("show_error", "narrate"):
+            key = (module_name, name)
+            if silence and hasattr(module, name) and key not in _P4C_ORIGINAL:
+                _P4C_ORIGINAL[key] = getattr(module, name)
+                # narrate returns its text
+                setattr(module, name, lambda text, *args, **kwargs: text)
+            elif not silence and key in _P4C_ORIGINAL:
+                setattr(module, name, _P4C_ORIGINAL.pop(key))
+
+    summary = logging.getLogger("py4...S")
+    detail = logging.getLogger("py4...")  # writes to the log file
+    if silence and "loggers" not in _P4C_ORIGINAL:
+        _P4C_ORIGINAL["loggers"] = (summary.level, detail.propagate)
+        summary.setLevel(logging.CRITICAL)
+        detail.propagate = False
+    elif not silence and "loggers" in _P4C_ORIGINAL:
+        level, detail.propagate = _P4C_ORIGINAL.pop("loggers")
+        summary.setLevel(level)
 
 if p4c is not None:
-    silence_p4c_loggers()
+    silence_py4cytoscape()
 
 @silence_stdout
 def test_cytoscape_connection():

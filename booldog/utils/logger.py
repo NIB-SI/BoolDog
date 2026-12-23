@@ -1,52 +1,35 @@
+'''Logging of BoolDog.
+
+BoolDog logs to the ``'booldog'`` logger of the standard `logging` module and,
+as is usual for a library, does not configure it: Python then shows warnings
+and errors, and nothing else.
+'''
 import logging
-import sys
 
-def setup_logger(level=logging.INFO):
-    '''Configure the ``'booldog'`` logger with a console handler.
 
-    Retrieves the logger named ``'booldog'`` (the parent logger for all
-    `booldog` submodules, which each call ``logging.getLogger(__name__)``),
-    sets its level to *level*, attaches a `logging.StreamHandler` writing
-    to the console with the format
-    ``'%(levelname)s %(asctime)s %(name)s:%(funcName)s %(message)s'``, and
-    disables propagation to the root logger (``logger.propagate = False``)
-    so messages are not also emitted by any handlers attached higher up.
+def set_log_level(level="INFO"):
+    '''Choose which messages of BoolDog are shown.
+
+    By default, only warnings and errors are.
 
     Parameters
     ----------
-    level : int, default logging.INFO
-        The logging level to set on the ``'booldog'`` logger (e.g.
-        `logging.DEBUG`, `logging.INFO`, `logging.WARNING`).
-
-    Returns
-    -------
-    None
+    level : str or int, default "INFO"
+        The lowest level to show, e.g. ``"DEBUG"`` (which includes the events
+        in a continuous simulation), ``"INFO"``, ``"WARNING"`` or ``"ERROR"``.
 
     Notes
     -----
-    Calling this function more than once attaches an additional
-    `logging.StreamHandler` to the ``'booldog'`` logger each time, since
-    it does not check for or remove handlers that were added by a
-    previous call; this results in duplicated console output if
-    `setup_logger` is called repeatedly.
+    If logging is not configured yet (e.g. with `logging.basicConfig`), a
+    handler that writes to the console is added to the ``'booldog'`` logger.
+    To handle the messages in another way, configure that logger directly.
     '''
-
-    # Set up logging
     logger = logging.getLogger('booldog')
     logger.setLevel(level)
 
-    # create console handler
-    ch = logging.StreamHandler()
-
-    # create formatter
-    formatter = logging.Formatter('%(levelname)s %(asctime)s %(name)s:%(funcName)s %(message)s')
-
-    # add formatter to ch
-    ch.setFormatter(formatter)
-
-    # add ch to logger
-    logger.addHandler(ch)
-
-    logger.propagate = False
-
-    return
+    # A NullHandler would hide warnings too, so there is none by default.
+    if not logger.hasHandlers():
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter(
+            '%(levelname)s %(name)s: %(message)s'))
+        logger.addHandler(handler)

@@ -5,13 +5,19 @@
 
 This top-level package module re-exports the public API (`BoolDogModel`,
 `BooleanStateSpace`), exposes the installed package version as
-`__version__` (via `booldog.utils.misc.get_pkg_version`), and configures
-package-wide logging (via `booldog.utils.logger.setup_logger`) on import.
+`__version__` (via `booldog.utils.misc.get_pkg_version`), and
+`set_log_level`, to choose which log messages are shown.
 """
 
 import sys
 import logging
 import warnings
+
+# pyboolnet configures the root logger when it is imported, to write all INFO
+# messages (of any package) to stdout. Undo that, so that logging is left to
+# the user.
+_root = logging.getLogger()
+_root_config = (_root.handlers[:], _root.level)
 
 # pyboolnet has an invalid escape sequence in a docstring, which shows a
 # harmless SyntaxWarning the first time it is imported. Remove this once it is
@@ -21,8 +27,11 @@ with warnings.catch_warnings():
                             category=SyntaxWarning)
     import pyboolnet.interaction_graphs
 
+_root.handlers[:] = _root_config[0]
+_root.setLevel(_root_config[1])
+
 from booldog.utils.misc import get_pkg_version
-from booldog.utils.logger import setup_logger
+from booldog.utils.logger import set_log_level
 from booldog.network import BoolDogModel
 from booldog.simulation_result import BooleanStateSpace
 
@@ -30,6 +39,4 @@ assert sys.version_info >= (3, 12)
 
 __version__ = get_pkg_version()
 
-setup_logger()
 logger = logging.getLogger(__name__)
-logger.info("BoolDog version: %s", __version__)

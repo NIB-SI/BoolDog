@@ -193,9 +193,9 @@ class ContinuousMixin:
 
         if ode_system is None:
             # fetch the system of eqn
-            logger.info("Status: Generating ODE system ... ")
+            logger.debug("Status: Generating ODE system ... ")
             ode_system = self.transform_bool_to_continuous(**kwargs)
-            logger.info("Status: ... done.")
+            logger.debug("Status: ... done.")
 
         if node_events is None:
             node_events = []
@@ -227,7 +227,7 @@ class ContinuousMixin:
         held = {}
         # nodes that were already held constant in the ODE system
         always_held = set(ode_system.off_nodes)
-        logger.info("Status: Start")
+        logger.debug("Status: Start")
         try:
             for event_t in sorted(events_d.keys()):
 
@@ -249,7 +249,7 @@ class ContinuousMixin:
                     current_t = result.t[-1]
 
                     if (result.status == 0) or (current_t == t_max):
-                        logger.info("Status: End")
+                        logger.debug("Status: End")
                         break
 
                     t_min = current_t
@@ -280,7 +280,7 @@ class ContinuousMixin:
                     ode_system.update(
                         off_nodes=always_held | {self.index[node]
                                                  for node in held})
-                logger.info(s)
+                logger.debug(s)
 
             combined_t = np.concatenate([result.t for result in all_results])
             combined_y = np.concatenate([result.y for result in all_results],
