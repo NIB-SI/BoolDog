@@ -134,8 +134,11 @@ class ODE():
         '''booldog.BoolDogModel : the underlying Boolean network.'''
         self.transform = transform
         '''str : name of the transform used to build this ODE system.'''
+        self.off_nodes = set()
+        '''set of int : indices of the nodes held constant, set with
+        `update`.'''
 
-        logger.info("Creating ODE system for %s.", transform)
+        logger.debug("Creating ODE system for %s.", transform)
 
     def event_function(self, t, x, event_t, *args):
         '''Event function for `events` of `scipy.integrate.solve_ivp`.
@@ -177,7 +180,8 @@ class ODE():
             List of node **indices** to set derivative to 0,
             i.e. these nodes will remain constant in simulation.
         '''
-        self.dxdt = self._get_system(off_nodes=off_nodes)
+        self.off_nodes = set() if off_nodes is None else set(off_nodes)
+        self.dxdt = self._get_system(off_nodes=self.off_nodes)
 
 
 ##############################
@@ -465,7 +469,8 @@ class BooleCubeODE(ODE):
                         subterms.append(
                             f'x[{self.boolean_network.index[this_node]}]')
                         str_subterms.append(f'   x[{this_node}] ')
-                term = '*'.join(subterms)
+                # a rule that is always 1 has an empty prime: an empty product
+                term = '*'.join(subterms) or '1'
                 str_term = ' * '.join(str_subterms)
 
                 sums.append(term)
@@ -582,6 +587,11 @@ class SquadODE(ODE):
         self._B1 = self.inhibitions.dot(col_ones)
         self._b1 = (1 + self._B1) / self._B1
 
+        # nodes with a constant rule of 1, which have no regulators either
+        self._always_on = np.array(
+            [{} in network.primes[node][1] for node in network.node_ids],
+            dtype=bool)
+
         self.dxdt = self._get_system()
         '''function : the ODE system's right-hand side, dx/dt = f(t, x)'''
 
@@ -604,6 +614,7 @@ class SquadODE(ODE):
 
         o = ensure_ndarray(a * (1-b))
         o[np.where(self._A1 + self._B1 == 0)] = 0
+        o[self._always_on] = 1
 
         return o
 

@@ -14,7 +14,8 @@ from scipy.integrate import solve_ivp
 
 from examples import BooleanNetworkExamples
 from booldog import BoolDogModel
-from booldog.continuous.ode_factory import ode_factory, BooleCubeODE, SquadODE
+from booldog.continuous.ode_factory import (ode_factory, transforms,
+                                            BooleCubeODE, SquadODE)
 from booldog.simulation_result.boolean_result import BooleanStateSpace
 
 
@@ -303,6 +304,47 @@ class TestSquadODE(unittest.TestCase):
         self.assertEqual(d[idx], 0)
 
 
+class TestConstantRules(unittest.TestCase):
+    '''Nodes with a constant rule go to that constant (#50).'''
+
+    # C1 and C2 only simplify to a constant
+    BNET = ("ON, 1\nOFF, 0\nC1, ON | !ON\nC2, ON & !ON\n"
+            "X, ON & !OFF\nY, !ON\nZ, !OFF")
+
+    def test_matches_boolean_steady_state(self):
+        '''From any initial value, every transform reaches the Boolean
+        steady state.'''
+        model = BoolDogModel.from_bnet(self.BNET)
+        steady_state = model.steady_states().state_space[0]
+        self.assertEqual(steady_state["ON"], 1)
+        self.assertEqual(steady_state["C1"], 1)
+        expected = [steady_state[node] for node in model.node_ids]
+        for transform in transforms:
+            for initial_state in (0, 0.4, 1):
+                with self.subTest(transform=transform, initial=initial_state):
+                    result = model.continuous_simulation(
+                        transform=transform, initial_state=initial_state,
+                        t_max=30, max_step=0.1)
+                    end = dict(zip(model.node_ids, result.y[-1]))
+                    for node, value in (("ON", 1), ("OFF", 0),
+                                        ("C1", 1), ("C2", 0)):
+                        self.assertAlmostEqual(end[node], value, places=3)
+                    # hillcube is not normalised, so nodes that depend on
+                    # others do not reach exactly 0 or 1
+                    np.testing.assert_array_equal(result.y[-1].round(),
+                                                  expected)
+
+    def test_only_constant_rules(self):
+        '''A model in which every rule is constant.'''
+        model = BoolDogModel.from_bnet("A, 1\nB, 0")
+        for transform in transforms:
+            with self.subTest(transform=transform):
+                result = model.continuous_simulation(
+                    transform=transform, initial_state=0.5, t_max=20,
+                    max_step=0.1)
+                np.testing.assert_allclose(result.y[-1], [1, 0], atol=1e-3)
+
+
 class TestTransformBoolToContinuous(unittest.TestCase):
 
     def test_default_transform(self):
@@ -508,6 +550,49 @@ class TestContinuousSimulation(unittest.TestCase):
         result = self.model.continuous_simulation(
             t_min=0, t_max=1, initial_state=0, ode_system=ode)
         self.assertIs(result.ode_system, ode)
+
+    def test_reused_ode_system_releases_held_nodes(self):
+        '''A node held until after the end of a simulation is not held in the
+        next one with the same ODE system (#51).'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        knockout = {"time": 1, "node": "A", "value": 0, "duration": 10}
+        for transform in transforms:
+            with self.subTest(transform=transform):
+                ode = model.transform_bool_to_continuous(transform)
+                settings = {"ode_system": ode, "initial_state": 0, "t_max": 5,
+                            "max_step": 0.1}
+                first = model.continuous_simulation(**settings)
+                held = model.continuous_simulation(node_events=knockout,
+                                                   **settings)
+                again = model.continuous_simulation(**settings)
+                self.assertEqual(held.y[-1][model.index["A"]], 0)
+                np.testing.assert_array_equal(first.y, again.y)
+
+    def test_reused_ode_system_after_error(self):
+        '''Held nodes are also released if a simulation fails.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        ode = model.transform_bool_to_continuous()
+        events = [{"time": 1, "node": "A", "value": 0, "duration": 10},
+                  {"time": 2, "node": "unknown", "value": 0}]
+        with self.assertRaises(KeyError):
+            model.continuous_simulation(node_events=events, ode_system=ode,
+                                        t_max=5)
+        self.assertEqual(ode.off_nodes, set())
+
+    def test_off_nodes_set_by_user_are_kept(self):
+        '''Nodes held with ODE.update stay held, also when an event holds
+        and releases another node.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        ode = model.transform_bool_to_continuous()
+        a, b = model.index["A"], model.index["B"]
+        ode.update(off_nodes=[a])
+        event = {"time": 1, "node": "B", "value": 0, "duration": 1}
+        for _ in range(2):
+            result = model.continuous_simulation(
+                node_events=event, ode_system=ode, t_max=5,
+                initial_state={"A": 0.3, "B": 0})
+            np.testing.assert_array_equal(result.y[:, a], 0.3)
+            self.assertEqual(ode.off_nodes, {a})
 
     def test_export(self):
         '''export() writes the transform name and node list to the output
