@@ -132,4 +132,5 @@ than `network.py` itself. `network.py` only owns `__init__`, node/index bookkeep
 - **`squad/`** — a Dockerized build of the third-party SQUAD tool, unrelated to the Python
   package's build/test pipeline; see `squad/README.md` for Docker usage.
 - **`tutorials/`** — Jupyter notebooks that double as user-facing docs, embedded into the
-  Sphinx build via `nbsphinx`/`nbsphinx_link`.
+  Sphinx build via `nbsphinx`/`nbsphinx_link`. Rerun them with `tutorials/run-tutorials.sh`
+  (needs Cytoscape, see `CONTRIBUTING.md`).
