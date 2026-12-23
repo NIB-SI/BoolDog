@@ -330,8 +330,14 @@ class BooleanNetworkMixin():
 
         return fringe
 
-    def steady_states(self):
-        '''Compute all steady states (fixed points) of the Boolean network.
+    def steady_states(self, max_output=1000):
+        '''Compute the steady states (fixed points) of the Boolean network.
+
+        Parameters
+        ----------
+        max_output : int, optional
+            Largest number of steady states to return. If there are more, a
+            warning is logged. Default 1000.
 
         Returns
         -------
@@ -344,16 +350,28 @@ class BooleanNetworkMixin():
         -----
         This is a wrapper for `pyboolnet.trap_spaces.compute_steady_states`,
         which uses the Potassco ASP solver to compute steady states as a
-        special case of trap spaces (using its defaults, at most 1000
-        steady states are returned).
+        special case of trap spaces.
 
         Raises
         ------
+        ValueError
+            If `max_output` is less than 1.
         RuntimeError
             If the solver fails.
         '''
 
-        all_steady_states = compute_steady_states(self.primes)
+        if max_output < 1:
+            raise ValueError("max_output should be at least 1.")
+
+        # one more, to know whether there are more than max_output
+        all_steady_states = compute_steady_states(self.primes,
+                                                  max_output=max_output + 1)
+        if len(all_steady_states) > max_output:
+            all_steady_states = all_steady_states[:max_output]
+            logger.warning(
+                "The network has more than %i steady states, only %i are "
+                "returned. Increase max_output to get more.",
+                max_output, max_output)
         if not all_steady_states:
             # pyboolnet does not notice if the solver stops without a message.
             # Every network has a minimal trap space, so that shows whether

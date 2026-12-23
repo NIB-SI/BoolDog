@@ -87,6 +87,30 @@ class TestSteadyStates(unittest.TestCase):
         self.assertCountEqual(steady_states.state_space,
                               [{"A": 0, "B": 0}, {"A": 1, "B": 1}])
 
+    def test_max_output(self):
+        '''A warning is logged if there are more steady states than
+        max_output (#54).'''
+        model = BoolDogModel.from_bnet("A, A\nB, B\nC, C")
+        with self.assertLogs("booldog", "WARNING") as logs:
+            self.assertEqual(len(model.steady_states(max_output=7)), 7)
+        self.assertIn("more than 7 steady states", logs.output[0])
+        for max_output in (8, 9):
+            with self.assertNoLogs("booldog", "WARNING"):
+                self.assertEqual(len(model.steady_states(max_output)), 8)
+        for max_output in (0, -1):
+            with self.assertRaisesRegex(ValueError, "max_output"):
+                model.steady_states(max_output)
+
+    def test_default_max_output(self):
+        '''The default is 1000, more are returned if asked for.'''
+        model = BoolDogModel.from_bnet(
+            "\n".join(f"N{i}, N{i}" for i in range(11)))
+        with self.assertLogs("booldog", "WARNING"):
+            self.assertEqual(len(model.steady_states()), 1000)
+        with self.assertNoLogs("booldog", "WARNING"):
+            states = model.steady_states(max_output=5000).state_space
+        self.assertEqual(len({tuple(s.values()) for s in states}), 2048)
+
     def test_solver_failure_raises(self):
         '''A solver that fails silently is not reported as no steady
         states.'''
