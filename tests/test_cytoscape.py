@@ -81,10 +81,13 @@ class TestSilencePy4cytoscape(unittest.TestCase):
         """The log of requests is kept from the root logger, but not from the
         log file."""
         detail = logging.getLogger("py4...")
+        summary = logging.getLogger("py4...S")
         self.assertFalse(detail.propagate)
+        self.assertFalse(summary.isEnabledFor(logging.ERROR))
         self.assertTrue(detail.isEnabledFor(logging.DEBUG))
         silence_py4cytoscape(False)
         self.assertTrue(detail.propagate)
+        self.assertTrue(summary.isEnabledFor(logging.INFO))
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ from pyboolnet.prime_implicants import is_constant, find_successors, find_predec
 from pyboolnet.state_space import list_states_in_subspace
 from pyboolnet.state_space import state2str
 from pyboolnet.state_transition_graphs import primes2stg
-from pyboolnet.trap_spaces import compute_steady_states
+from pyboolnet.trap_spaces import compute_steady_states, compute_trap_spaces
 from pyboolnet.prime_implicants import find_constants, find_inputs
 from pyboolnet.prime_implicants import percolate
 from pyboolnet.external.bnet2primes import bnet_text2primes
@@ -346,10 +346,22 @@ class BooleanNetworkMixin():
         which uses the Potassco ASP solver to compute steady states as a
         special case of trap spaces (using its defaults, at most 1000
         steady states are returned).
+
+        Raises
+        ------
+        RuntimeError
+            If the solver fails.
         '''
 
         all_steady_states = compute_steady_states(self.primes)
         if not all_steady_states:
+            # pyboolnet does not notice if the solver stops without a message.
+            # Every network has a minimal trap space, so that shows whether
+            # the solver works.
+            if not compute_trap_spaces(self.primes, "min", max_output=1):
+                raise RuntimeError(
+                    "The solver of pyboolnet (clasp) failed, so the steady "
+                    "states are unknown.")
             logger.warning("The network has no steady states.")
         return BooleanStateSpace(self, all_steady_states)
 
@@ -370,14 +382,16 @@ class BooleanNetworkMixin():
             are used.
         max_states : int, optional
             Largest number of states to explore, over all input combinations.
-            Default 65536 (16 free nodes, including inputs).
+            Default 65536 (16 free nodes, including inputs). For ``"mixed"``
+            updates, transitions are counted instead: there are up to 3**n for
+            n free nodes, so the default is 10 free nodes.
 
         Returns
         -------
         list of BooleanAttractor
             Ordered by input combination, then by number of states. With
-            pandas, ``pandas.DataFrame(model.attractors())`` gives a table
-            with one row per attractor.
+            pandas, ``pandas.DataFrame([vars(a) for a in model.attractors()])``
+            gives a table with one row per attractor.
 
         Raises
         ------
@@ -412,10 +426,15 @@ class BooleanNetworkMixin():
         inputs = self.list_network_inputs()
         free_inputs = [node for node in inputs if node not in fixed]
 
+        # With mixed updates, each node of a state can change or not, so the
+        # number of transitions is much larger than the number of states.
+        per_node, counted = (3, "transitions") if update == "mixed" else (
+            2, "states")
+
         def check_size(n_states):
             if n_states > max_states:
                 raise ValueError(
-                    f"At least {n_states} states have to be explored, more "
+                    f"At least {n_states} {counted} have to be explored, more "
                     f"than max_states={max_states}. Fix some of the nodes "
                     f"with `fixed` (free inputs: "
                     f"{', '.join(free_inputs) or 'none'}), or increase "
@@ -431,7 +450,7 @@ class BooleanNetworkMixin():
             constants = find_constants(primes)
             free = {node: p for node, p in primes.items()
                     if node not in constants}
-            n_states += 2**len(free)
+            n_states += per_node**len(free)
             check_size(n_states)
             reduced.append((constants, free))
 

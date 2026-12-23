@@ -92,7 +92,8 @@ than `network.py` itself. `network.py` only owns `__init__`, node/index bookkeep
   any mutation of node rules must invalidate this cache (see
   `BooleanNetworkModificationMixin._update_model_object`).
 - **`booldog/boolean/`** — `boolean.py` has read-only Boolean-network operations
-  (state-space generation, `boolean_simulation`, `steady_states`, parent/child lookups);
+  (state-space generation, `boolean_simulation`, `steady_states`, `attractors`, parent/child
+  lookups);
   `modifications.py` has structural edits (`add_node`, `remove_node(s)`, `update_node`,
   `modify_network`) plus a `Modification`/`ModificationTypes` audit trail
   (`self.modifications`) recording changes made to a model.
@@ -114,11 +115,13 @@ than `network.py` itself. `network.py` only owns `__init__`, node/index bookkeep
 - **`booldog/simulation_result/`** — result objects returned by simulations, not by
   `BoolDogModel` itself: `BooleanStateSpace`/`BooleanSimulationResult` (from
   `boolean_simulation`, includes state-transition-graph plotting/animation) and
-  `ContinuousSimulationResult` (from `continuous_simulation`, includes time-series plotting).
+  `ContinuousSimulationResult` (from `continuous_simulation`, includes time-series plotting, and
+  `behaviour()` to detect settled and oscillating runs).
 - **`booldog/utils/`** — `boolean_normal_forms.py` (functions ↔ minimal DNF via pyboolnet),
   `decorators.py` (e.g. `@validate_node_argument`, which normalizes a `BoolDogNode`-or-id
   argument and checks membership in `self.node_ids` — used throughout the mixins), `misc.py`
-  (array/parameter coercion helpers, re-exported via `from .misc import *`), `logger.py`.
+  (array/parameter coercion helpers, re-exported via `from .misc import *`), `logger.py`
+  (`set_log_level`; importing BoolDog should not configure logging).
 - **`booldog/resources/`** — packaged static assets (Cytoscape style XML, matplotlib
   stylesheet), located via `get_resource_file_path` rather than hardcoded paths.
 

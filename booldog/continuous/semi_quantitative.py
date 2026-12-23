@@ -228,6 +228,8 @@ class ContinuousMixin:
 
         # nodes currently held constant -> number of the event holding them
         held = {}
+        # time of the last event that was applied
+        last_event_t = None
         # nodes that were already held constant in the ODE system
         always_held = set(ode_system.off_nodes)
         logger.debug("Status: Start")
@@ -251,7 +253,8 @@ class ContinuousMixin:
                     all_results.append(result)
                     current_t = result.t[-1]
 
-                    if (result.status == 0) or (current_t == t_max):
+                    if result.status == 0 or np.isclose(
+                            current_t, t_max, rtol=1e-12, atol=1e-12):
                         logger.debug("Status: End")
                         break
 
@@ -268,12 +271,14 @@ class ContinuousMixin:
                     node = node_events[i]["node"]
                     if held.get(node) == i:
                         del held[node]
+                        last_event_t = event_t
                         s += f"        {node} -> released\n"
 
                 for node, i in events_d[event_t]["start"].items():
                     value = node_events[i]["value"]
                     duration = node_events[i].get("duration", 0)
                     initial_state_array[self.index[node]] = value
+                    last_event_t = event_t
                     if duration > 0:
                         held[node] = i
                     s += f"{node:>10} -> {value:.2f} (duration {duration:g})\n"
@@ -296,6 +301,7 @@ class ContinuousMixin:
                 ode_system,
                 node_events=node_events,
                 edge_events=edge_events,
+                last_event_t=last_event_t,
             )
 
         finally:

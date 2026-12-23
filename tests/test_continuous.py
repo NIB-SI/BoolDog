@@ -731,6 +731,59 @@ class TestBehaviour(unittest.TestCase):
         # there are enough peaks, it is their height that differs
         self.assertEqual(result.behaviour(cycle_tol=10).status, "oscillating")
 
+    def test_very_slowly_damped_oscillation(self):
+        '''The last few cycles are similar, but the amplitude decreases over
+        the whole simulation.'''
+        model = BoolDogModel.from_bnet("A, !C\nB, A\nC, B")
+        for t_max in (120, 240):
+            with self.subTest(t_max=t_max):
+                result = model.continuous_simulation(
+                    t_max=t_max, max_step=0.1, n=3.55,
+                    initial_state={"A": 1, "B": 0, "C": 0})
+                self.assertEqual(result.behaviour().status, "not settled")
+
+    def test_target_above_one(self):
+        '''With gamma < 1, SQUAD nodes move towards a value above 1, but
+        stop at 1.'''
+        for bnet, start in (("A, 1", 0), ("A, A", 1)):
+            for gamma in (0, 0.5, 0.9, 1, 2):
+                with self.subTest(bnet=bnet, gamma=gamma):
+                    result = BoolDogModel.from_bnet(bnet).continuous_simulation(
+                        t_max=60, max_step=0.1, initial_state=start,
+                        transform="squad", gamma=gamma)
+                    self.assertEqual(result.behaviour().status, "settled")
+
+    def test_hold_until_end_with_rounding_error(self):
+        '''A hold that ends at t_max, apart from a rounding error.'''
+        self.assertLess(19.9 + 17.2, 37.1)
+        result = BoolDogModel.from_bnet("A, !B\nB, B").continuous_simulation(
+            t_max=37.1, max_step=0.1,
+            node_events={"time": 19.9, "node": "A", "value": 0,
+                         "duration": 17.2})
+        self.assertEqual(result.behaviour().status, "settled")
+
+    def test_since(self):
+        '''The end of a hold counts, unless it was replaced or is after the
+        end of the simulation.'''
+        def hold(time, duration):
+            return {"time": time, "node": "A", "value": 0,
+                    "duration": duration}
+        for events, since in (([], 0), ([hold(1, 4)], 5), ([hold(1, 50)], 1),
+                              ([hold(1, 10), hold(5, 50)], 5)):
+            with self.subTest(events=events):
+                result = BoolDogModel.from_bnet("A, 1").continuous_simulation(
+                    t_max=20, max_step=0.1, node_events=events)
+                self.assertEqual(result.behaviour().since, since)
+
+    def test_final_dxdt_keeps_held_nodes(self):
+        '''Nodes held at the end are constant in final_dxdt, but released in
+        the ODE system.'''
+        result = BoolDogModel.from_bnet("A, 1").continuous_simulation(
+            t_max=5, max_step=0.1,
+            node_events={"time": 1, "node": "A", "value": 0, "duration": 10})
+        self.assertEqual(result.final_dxdt(0, np.zeros(1))[0], 0)
+        self.assertEqual(result.ode_system.dxdt(0, np.zeros(1))[0], 1)
+
     def test_independent_of_later_use_of_ode_system(self):
         '''The ODE system can be reused with other nodes held.'''
         result = self.simulate(BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE,

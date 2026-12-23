@@ -22,10 +22,12 @@ def set_log_level(level="INFO"):
     -----
     If logging is not configured yet (e.g. with `logging.basicConfig`), a
     handler that writes to the console is added to the ``'booldog'`` logger.
-    To handle the messages in another way, configure that logger directly.
+    If you use `logging.basicConfig`, call it before this function, or
+    messages are shown twice. To handle the messages in another way, configure
+    that logger directly.
     '''
     logger = logging.getLogger('booldog')
-    logger.setLevel(level)
+    logger.setLevel(level.upper() if isinstance(level, str) else level)
 
     # A NullHandler would hide warnings too, so there is none by default.
     if not logger.hasHandlers():

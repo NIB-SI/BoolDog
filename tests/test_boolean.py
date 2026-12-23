@@ -1,5 +1,6 @@
 import itertools
 import unittest
+from unittest import mock
 
 import matplotlib
 matplotlib.use("agg")
@@ -85,6 +86,16 @@ class TestSteadyStates(unittest.TestCase):
         self.assertEqual(len(steady_states), 2)
         self.assertCountEqual(steady_states.state_space,
                               [{"A": 0, "B": 0}, {"A": 1, "B": 1}])
+
+    def test_solver_failure_raises(self):
+        '''A solver that fails silently is not reported as no steady
+        states.'''
+        with mock.patch("booldog.boolean.boolean.compute_steady_states",
+                        return_value=[]), \
+             mock.patch("booldog.boolean.boolean.compute_trap_spaces",
+                        return_value=[]):
+            with self.assertRaisesRegex(RuntimeError, "solver"):
+                BoolDogModel.from_bnet("A, A").steady_states()
 
     def test_empty_plot(self):
         empty = self.check_empty(BoolDogModel.from_bnet("A, B\nB, !A"))
@@ -186,6 +197,27 @@ class TestAttractors(unittest.TestCase):
             "\n".join(f"n{i}, n{i}" for i in range(40)))
         with self.assertRaisesRegex(ValueError, "max_states"):
             inputs.attractors()
+
+    def test_mixed(self):
+        '''Mixed updates have many transitions, which are limited too.'''
+        def model(n):
+            return BoolDogModel.from_bnet(
+                "\n".join(f"N{i}, !N{i}" for i in range(n)))
+        attractors = model(3).attractors(update="mixed", max_states=27)
+        self.assertEqual([a.n_states for a in attractors], [8])
+        with self.assertRaisesRegex(ValueError, "27 transitions"):
+            model(3).attractors(update="mixed", max_states=26)
+        with self.assertRaisesRegex(ValueError, "transitions"):
+            model(11).attractors(update="mixed")
+
+    def test_constants_and_unsorted_names(self):
+        '''States have the right node names, with constant rules and rules
+        that are not in alphabetical order.'''
+        model = BoolDogModel.from_bnet("Z, I\nON, 1\nB, Z & ON\nI, I\nA, !B")
+        self.assertEqual(
+            [a.states.state_space[0] for a in model.attractors()],
+            [{"A": 1, "B": 0, "I": 0, "ON": 1, "Z": 0},
+             {"A": 0, "B": 1, "I": 1, "ON": 1, "Z": 1}])
 
     def test_invalid_arguments(self):
         for kwargs in ({"update": "random"}, {"fixed": {"X": 1}},

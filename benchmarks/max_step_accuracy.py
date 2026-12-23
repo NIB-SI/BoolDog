@@ -92,7 +92,7 @@ def run(case):
     # From the ABA event on; the nodes held at the end are held throughout.
     first = np.flatnonzero(result.t == T_ABA)[-1]
     t, y = result.t[first:], result.y[first:]
-    dydt = np.array([result.ode_system.dxdt(0, state.copy()) for state in y])
+    dydt = np.array([result.final_dxdt(0, state.copy()) for state in y])
     curves = CubicHermiteSpline(t, y, dydt)(GRID)
     return case, seconds, n_evaluations, curves, model.index["RD29"]
 

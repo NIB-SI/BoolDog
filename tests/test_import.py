@@ -46,7 +46,7 @@ class TestImport(unittest.TestCase):
         '''Messages are shown once, also after changing the level again.'''
         output = _run("import booldog\n"
                    "booldog.set_log_level('INFO')\n"
-                   "booldog.set_log_level('DEBUG')\n"
+                   "booldog.set_log_level('debug')\n"
                    "booldog.logger.debug('message')")
         self.assertEqual(output, "DEBUG booldog: message\n")
 
