@@ -11,6 +11,15 @@ package-wide logging (via `booldog.utils.logger.setup_logger`) on import.
 
 import sys
 import logging
+import warnings
+
+# pyboolnet has an invalid escape sequence in a docstring, which shows a
+# harmless SyntaxWarning the first time it is imported. Remove this once it is
+# fixed in pyboolnet: https://github.com/hklarner/pyboolnet/issues/125
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", message=".*invalid escape sequence",
+                            category=SyntaxWarning)
+    import pyboolnet.interaction_graphs
 
 from booldog.utils.misc import get_pkg_version
 from booldog.utils.logger import setup_logger
