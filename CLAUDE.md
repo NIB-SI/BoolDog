@@ -95,7 +95,7 @@ than `network.py` itself. `network.py` only owns `__init__`, node/index bookkeep
   (state-space generation, `boolean_simulation`, `steady_states`, `attractors`, parent/child
   lookups);
   `modifications.py` has structural edits (`add_node`, `remove_node(s)`, `update_node`,
-  `modify_network`) plus a `Modification`/`ModificationTypes` audit trail
+  `modify_network`, and `fix_nodes`, which returns a new model) plus a `Modification`/`ModificationTypes` audit trail
   (`self.modifications`) recording changes made to a model.
 - **`booldog/continuous/`** — semi-quantitative/continuous relaxations of the Boolean
   model. `semi_quantitative.py`'s `ContinuousMixin` is the public entry point

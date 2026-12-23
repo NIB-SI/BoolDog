@@ -2,9 +2,14 @@
 It is not intended to be used directly, but rather as a mixin
 for other classes.
 '''
+import copy
 import logging
+import re
 
-from pyboolnet.prime_implicants import find_successors, create_variables, remove_variables
+from pyboolnet.boolean_normal_forms import primes2mindnf
+from pyboolnet.prime_implicants import (create_variables, find_constants,
+                                        find_successors, percolate,
+                                        remove_variables)
 
 from booldog.utils import ExtendedEnum
 from booldog.classes import BoolDogNode
@@ -360,3 +365,91 @@ class BooleanNetworkModificationMixin():
         self._update_model_object(uncache_primes=False) # create_variables already updated primes
 
         self._track_network_modifications(modification_type, node_id, rule=rule)
+
+    def fix_nodes(self, values, simplify=True, remove=False):
+        '''
+        Fix nodes to constant values, e.g. an input that is always on, or a
+        knockout, and simplify the rules that depend on them.
+
+        Parameters
+        ----------
+        values : dict
+            The value of each node to fix, as {node identifier: 0 or 1}.
+        simplify : bool, optional
+            Put the constants into the rules that use them, simplify those,
+            and repeat this for nodes that become constant as a result. This
+            includes constants that were already in the model. Default True.
+        remove : bool, optional
+            Remove all constant nodes after simplifying. Default False.
+
+        Returns
+        -------
+        BoolDogModel
+            A new model, this one is not changed. Each change is recorded in
+            its `modifications`.
+
+        Raises
+        ------
+        ValueError
+            If a node is not in the network, a value is not 0 or 1, `remove`
+            is used without `simplify`, or no nodes would be left.
+
+        Notes
+        -----
+        Simplifying does not change the attractors. It does change how they
+        are reached: nodes that become constant have their value from the
+        start, instead of some time after the fixed nodes. In continuous
+        simulations with the ``"hillcube"`` transform, which is not
+        normalised, it also changes the values at the end.
+
+        Simplified rules are minimal disjunctive normal forms. Rules that do
+        not depend on a constant are kept as they are.
+        '''
+        unknown = [str(node) for node in values if node not in self.nodes]
+        if unknown:
+            raise ValueError(
+                f"Nodes to fix must be in the network. Not found: "
+                f"{', '.join(unknown)}.")
+        for node_id, value in values.items():
+            if value not in (0, 1):
+                raise ValueError(
+                    f"Invalid value {value!r} for {node_id}, should be 0 or 1.")
+        if remove and not simplify:
+            raise ValueError("Constant nodes can only be removed from the "
+                             "rules of other nodes with simplify=True.")
+
+        model = copy.deepcopy(self)
+        rules = {node_id: str(int(value)) for node_id, value in values.items()}
+        if simplify:
+            before = self.primes
+            after = percolate(before,
+                              add_constants={node_id: int(value)
+                                             for node_id, value in values.items()},
+                              copy=True)
+            constants = set(find_constants(after))
+
+            def uses_constant(node_id):
+                # Also by name only, e.g. B in "A | A & B".
+                return after[node_id] != before[node_id] or constants.intersection(
+                    re.split(r"[\s!&|()]+", self.nodes[node_id].rule))
+
+            rules.update(primes2mindnf(
+                {node_id: after[node_id] for node_id in self.nodes
+                 if node_id not in values and uses_constant(node_id)}))
+
+        for node_id, rule in rules.items():
+            if model.nodes[node_id].rule != rule:
+                logger.info("Rule of %s: '%s' -> '%s'", node_id,
+                            model.nodes[node_id].rule, rule)
+                model.update_node(node_id, rule)
+
+        if remove:
+            constants = sorted(find_constants(model.primes))
+            if len(constants) == len(model):
+                raise ValueError("All nodes are constant, so no nodes would "
+                                 "be left.")
+            if constants:
+                logger.info("Removed constant nodes: %s", ", ".join(constants))
+                model.remove_nodes(constants)
+
+        return model
