@@ -595,9 +595,13 @@ class SquadODE(ODE):
         # bound (e.g. two fully-active default-weight activators give omega =
         # -1/3), whereas "+1" here (as implemented below) correctly gives
         # omega = 1 when fully activated with no inhibitors.
-        self._a1 = (1 + self._A1) / self._A1
+        # Not finite for nodes without activators or without inhibitors, see
+        # `_omega`.
+        with np.errstate(divide="ignore"):
+            self._a1 = (1 + self._A1) / self._A1
         self._B1 = self.inhibitions.dot(col_ones)
-        self._b1 = (1 + self._B1) / self._B1
+        with np.errstate(divide="ignore"):
+            self._b1 = (1 + self._B1) / self._B1
 
         # nodes with a constant rule of 1, which have no regulators either
         self._always_on = np.array(
@@ -624,11 +628,14 @@ class SquadODE(ODE):
         x = ensure_ndarray(x)
 
         a_x = self.activations.dot(x)
-        a = ensure_ndarray(self._a1 * a_x / (1+a_x))
+        # inf * 0 for nodes without activators, replaced below
+        with np.errstate(invalid="ignore"):
+            a = ensure_ndarray(self._a1 * a_x / (1+a_x))
         a[~np.isfinite(a)] = 1
 
         b_x = self.inhibitions.dot(x)
-        b = ensure_ndarray(self._b1 * b_x / (1+b_x))
+        with np.errstate(invalid="ignore"):
+            b = ensure_ndarray(self._b1 * b_x / (1+b_x))
         b[~np.isfinite(b)] = 0
 
         o = ensure_ndarray(a * (1-b))

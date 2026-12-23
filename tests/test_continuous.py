@@ -6,6 +6,7 @@ import itertools
 import os
 import tempfile
 import unittest
+import warnings
 from unittest import mock
 
 import matplotlib
@@ -266,6 +267,13 @@ class TestSquadODE(unittest.TestCase):
         # activator off: activation term is 0 regardless of inhibitor.
         self.assertAlmostEqual(omega_e(0, 0), 0.0)
         self.assertAlmostEqual(omega_e(0, 1), 0.0)
+
+    def test_no_numpy_warnings(self):
+        '''Nodes without activators or inhibitors don't show warnings.'''
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _regulator_edge_case_model().continuous_simulation(
+                transform="squad", t_max=1, max_step=0.1)
 
     def test_omega_fully_unregulated_node_is_zero(self):
         '''D has no regulators at all (0 activators, 0 inhibitors) - the
