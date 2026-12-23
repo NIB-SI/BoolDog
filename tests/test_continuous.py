@@ -14,7 +14,8 @@ from scipy.integrate import solve_ivp
 
 from examples import BooleanNetworkExamples
 from booldog import BoolDogModel
-from booldog.continuous.ode_factory import ode_factory, BooleCubeODE, SquadODE
+from booldog.continuous.ode_factory import (ode_factory, transforms,
+                                            BooleCubeODE, SquadODE)
 from booldog.simulation_result.boolean_result import BooleanStateSpace
 
 
@@ -301,6 +302,47 @@ class TestSquadODE(unittest.TestCase):
         self.ode.update(off_nodes=[idx])
         d = self.ode.dxdt(0, np.full(self.ode.n, 0.5))
         self.assertEqual(d[idx], 0)
+
+
+class TestConstantRules(unittest.TestCase):
+    '''Nodes with a constant rule go to that constant (#50).'''
+
+    # C1 and C2 only simplify to a constant
+    BNET = ("ON, 1\nOFF, 0\nC1, ON | !ON\nC2, ON & !ON\n"
+            "X, ON & !OFF\nY, !ON\nZ, !OFF")
+
+    def test_matches_boolean_steady_state(self):
+        '''From any initial value, every transform reaches the Boolean
+        steady state.'''
+        model = BoolDogModel.from_bnet(self.BNET)
+        steady_state = model.steady_states().state_space[0]
+        self.assertEqual(steady_state["ON"], 1)
+        self.assertEqual(steady_state["C1"], 1)
+        expected = [steady_state[node] for node in model.node_ids]
+        for transform in transforms:
+            for initial_state in (0, 0.4, 1):
+                with self.subTest(transform=transform, initial=initial_state):
+                    result = model.continuous_simulation(
+                        transform=transform, initial_state=initial_state,
+                        t_max=30, max_step=0.1)
+                    end = dict(zip(model.node_ids, result.y[-1]))
+                    for node, value in (("ON", 1), ("OFF", 0),
+                                        ("C1", 1), ("C2", 0)):
+                        self.assertAlmostEqual(end[node], value, places=3)
+                    # hillcube is not normalised, so nodes that depend on
+                    # others do not reach exactly 0 or 1
+                    np.testing.assert_array_equal(result.y[-1].round(),
+                                                  expected)
+
+    def test_only_constant_rules(self):
+        '''A model in which every rule is constant.'''
+        model = BoolDogModel.from_bnet("A, 1\nB, 0")
+        for transform in transforms:
+            with self.subTest(transform=transform):
+                result = model.continuous_simulation(
+                    transform=transform, initial_state=0.5, t_max=20,
+                    max_step=0.1)
+                np.testing.assert_allclose(result.y[-1], [1, 0], atol=1e-3)
 
 
 class TestTransformBoolToContinuous(unittest.TestCase):
