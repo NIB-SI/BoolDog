@@ -19,6 +19,15 @@ import warnings
 _root = logging.getLogger()
 _root_config = (_root.handlers[:], _root.level)
 
+# pyboolnet also warns on import if Graphviz or ImageMagick are not installed.
+# Those are only needed for some plots, which raise an error without them.
+def _not_a_missing_executable(record):
+    return "not found in system PATH" not in record.msg
+
+
+_helpers_logger = logging.getLogger("pyboolnet.helpers")
+_helpers_logger.addFilter(_not_a_missing_executable)
+
 # pyboolnet has an invalid escape sequence in a docstring, which shows a
 # harmless SyntaxWarning the first time it is imported. Remove this once it is
 # fixed in pyboolnet: https://github.com/hklarner/pyboolnet/issues/125
@@ -27,6 +36,7 @@ with warnings.catch_warnings():
                             category=SyntaxWarning)
     import pyboolnet.interaction_graphs
 
+_helpers_logger.removeFilter(_not_a_missing_executable)
 _root.handlers[:] = _root_config[0]
 _root.setLevel(_root_config[1])
 

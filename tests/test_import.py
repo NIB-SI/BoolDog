@@ -42,6 +42,12 @@ class TestImport(unittest.TestCase):
                       _run("import booldog\n"
                            "booldog.logger.warning('no steady states')"))
 
+    def test_quiet_without_graphviz(self):
+        '''pyboolnet warns about optional programs that are missing.'''
+        without = "import shutil\nshutil.which = lambda *a, **k: None\n"
+        self.assertIn("dot not found", _run(without + "import pyboolnet"))
+        self.assertEqual(_run(without + "import booldog"), "")
+
     def test_set_log_level(self):
         '''Messages are shown once, also after changing the level again.'''
         output = _run("import booldog\n"
