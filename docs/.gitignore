@@ -8,6 +8,7 @@ source/*
 !source/installation.rst
 !source/formats.rst
 !source/modifications.rst
+!source/annotations.rst
 !source/example.rst
 !source/bioschemas.html
 !source/_templates

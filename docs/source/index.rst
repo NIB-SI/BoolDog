@@ -39,6 +39,7 @@ Key features include:
    example
    formats
    modifications
+   annotations
    misc
 
 Citation
