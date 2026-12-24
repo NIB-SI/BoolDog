@@ -135,7 +135,8 @@ which were investigated and are not actually bugs.
   and got a successful response — the server tolerates it. Left as-is;
   "fixing" it would only risk breaking cassette matching for no benefit.
 
-- `booldog/io/cytoscape.py`, `silence_p4c_loggers`: the logger names
+- `booldog/io/cytoscape.py`, `silence_p4c_loggers` (now
+  `silence_py4cytoscape`): the logger names
   `"py4..."` and `"py4...S"` looked like truncated placeholder text, but
   checking py4cytoscape's own source
   (`py4cytoscape/py4cytoscape_logger.py`) confirms these are its actual,
@@ -149,7 +150,8 @@ which were investigated and are not actually bugs.
   (`node_C = node_A & node_B`) — both directions produce exactly the
   documented semantics. Comment removed.
 
-- `booldog/utils/logger.py`, `setup_logger`: the commented-out
+- `booldog/utils/logger.py`, `setup_logger` (since replaced by
+  `set_log_level`): the commented-out
   `ch.setLevel(level)` is redundant, not missing — the logger's own level
   is already set (`logger.setLevel(level)`), and with a single handler
   left at `NOTSET`, that alone is sufficient to control verbosity.

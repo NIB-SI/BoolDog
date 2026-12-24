@@ -1,10 +1,12 @@
 '''
 Test continuous/semi-quantitative simulation (booldog.continuous).
 '''
+import functools
 import itertools
 import os
 import tempfile
 import unittest
+import warnings
 from unittest import mock
 
 import matplotlib
@@ -14,7 +16,8 @@ from scipy.integrate import solve_ivp
 
 from examples import BooleanNetworkExamples
 from booldog import BoolDogModel
-from booldog.continuous.ode_factory import ode_factory, BooleCubeODE, SquadODE
+from booldog.continuous.ode_factory import (ode_factory, transforms,
+                                            BooleCubeODE, SquadODE)
 from booldog.simulation_result.boolean_result import BooleanStateSpace
 
 
@@ -265,6 +268,13 @@ class TestSquadODE(unittest.TestCase):
         self.assertAlmostEqual(omega_e(0, 0), 0.0)
         self.assertAlmostEqual(omega_e(0, 1), 0.0)
 
+    def test_no_numpy_warnings(self):
+        '''Nodes without activators or inhibitors don't show warnings.'''
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _regulator_edge_case_model().continuous_simulation(
+                transform="squad", t_max=1, max_step=0.1)
+
     def test_omega_fully_unregulated_node_is_zero(self):
         '''D has no regulators at all (0 activators, 0 inhibitors) - the
         explicit override in _omega forces this to exactly 0, rather than
@@ -301,6 +311,47 @@ class TestSquadODE(unittest.TestCase):
         self.ode.update(off_nodes=[idx])
         d = self.ode.dxdt(0, np.full(self.ode.n, 0.5))
         self.assertEqual(d[idx], 0)
+
+
+class TestConstantRules(unittest.TestCase):
+    '''Nodes with a constant rule go to that constant (#50).'''
+
+    # C1 and C2 only simplify to a constant
+    BNET = ("ON, 1\nOFF, 0\nC1, ON | !ON\nC2, ON & !ON\n"
+            "X, ON & !OFF\nY, !ON\nZ, !OFF")
+
+    def test_matches_boolean_steady_state(self):
+        '''From any initial value, every transform reaches the Boolean
+        steady state.'''
+        model = BoolDogModel.from_bnet(self.BNET)
+        steady_state = model.steady_states().state_space[0]
+        self.assertEqual(steady_state["ON"], 1)
+        self.assertEqual(steady_state["C1"], 1)
+        expected = [steady_state[node] for node in model.node_ids]
+        for transform in transforms:
+            for initial_state in (0, 0.4, 1):
+                with self.subTest(transform=transform, initial=initial_state):
+                    result = model.continuous_simulation(
+                        transform=transform, initial_state=initial_state,
+                        t_max=30, max_step=0.1)
+                    end = dict(zip(model.node_ids, result.y[-1]))
+                    for node, value in (("ON", 1), ("OFF", 0),
+                                        ("C1", 1), ("C2", 0)):
+                        self.assertAlmostEqual(end[node], value, places=3)
+                    # hillcube is not normalised, so nodes that depend on
+                    # others do not reach exactly 0 or 1
+                    np.testing.assert_array_equal(result.y[-1].round(),
+                                                  expected)
+
+    def test_only_constant_rules(self):
+        '''A model in which every rule is constant.'''
+        model = BoolDogModel.from_bnet("A, 1\nB, 0")
+        for transform in transforms:
+            with self.subTest(transform=transform):
+                result = model.continuous_simulation(
+                    transform=transform, initial_state=0.5, t_max=20,
+                    max_step=0.1)
+                np.testing.assert_allclose(result.y[-1], [1, 0], atol=1e-3)
 
 
 class TestTransformBoolToContinuous(unittest.TestCase):
@@ -455,6 +506,36 @@ class TestContinuousSimulation(unittest.TestCase):
                     t_max=1, transform="boolecube", solver=solver, **kwargs)
                 self.assertEqual(solver.call_args.kwargs["max_step"], expected)
 
+    def test_max_step_accuracy(self):
+        '''With steep Hill functions, max_step=0.1 is accurate, for a model
+        that oscillates and one that settles (#44). Without a limit, the
+        default tolerances of the solver are not enough. See
+        benchmarks/max_step_accuracy.py for the full comparison.'''
+        reference = functools.partial(solve_ivp, method="DOP853", rtol=1e-10,
+                                      atol=1e-12)
+        for path in (BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE,
+                     BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE):
+            model = BoolDogModel.from_bnet(path)
+
+            def end_state(**kwargs):
+                return model.continuous_simulation(
+                    t_max=40, n=6,
+                    initial_state={"default": 0, "ABA": 1, "PP2C_basal": 0.25,
+                                   "PP2C_p": 0.25, "PP2C": 0.25},
+                    node_events=[{"time": 0, "node": node, "value": value,
+                                  "duration": 40}
+                                 for node, value in (("ABA", 1),
+                                                     ("PP2C_basal", 0.25))],
+                    **kwargs).y[-1]
+
+            with self.subTest(path):
+                expected = end_state(solver=reference, max_step=np.inf)
+                np.testing.assert_allclose(end_state(max_step=0.1), expected,
+                                           atol=1e-4)
+                if path == BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE:
+                    error = np.abs(end_state(max_step=np.inf) - expected)
+                    self.assertGreater(error.max(), 1e-3)
+
     def test_edge_events_not_implemented(self):
         '''edge_events raise instead of being silently ignored (#24).'''
         with self.assertRaises(NotImplementedError):
@@ -509,6 +590,66 @@ class TestContinuousSimulation(unittest.TestCase):
             t_min=0, t_max=1, initial_state=0, ode_system=ode)
         self.assertIs(result.ode_system, ode)
 
+    def test_reused_ode_system_releases_held_nodes(self):
+        '''A node held until after the end of a simulation is not held in the
+        next one with the same ODE system (#51).'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        knockout = {"time": 1, "node": "A", "value": 0, "duration": 10}
+        for transform in transforms:
+            with self.subTest(transform=transform):
+                ode = model.transform_bool_to_continuous(transform)
+                settings = {"ode_system": ode, "initial_state": 0, "t_max": 5,
+                            "max_step": 0.1}
+                first = model.continuous_simulation(**settings)
+                held = model.continuous_simulation(node_events=knockout,
+                                                   **settings)
+                again = model.continuous_simulation(**settings)
+                self.assertEqual(held.y[-1][model.index["A"]], 0)
+                np.testing.assert_array_equal(first.y, again.y)
+
+    def test_event_before_t_min_raises(self):
+        '''Events before the start are refused, and not skipped together with
+        all later events (#53). An event at the start is fine.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        def simulate(time, t_min):
+            hold = {"node": "A", "value": 0, "duration": 100}
+            return model.continuous_simulation(
+                node_events=[{**hold, "time": time}, {**hold, "time": 8}],
+                t_min=t_min, t_max=20, max_step=0.1)
+        for time, t_min in ((-1, 0), (4, 5)):
+            with self.subTest(time=time, t_min=t_min):
+                with self.assertRaisesRegex(ValueError, "A at .*t_min"):
+                    simulate(time, t_min)
+        for time, t_min in ((0, 0), (5, 5), (-1, -1)):
+            with self.subTest(time=time, t_min=t_min):
+                self.assertEqual(simulate(time, t_min).y[-1][0], 0)
+
+    def test_reused_ode_system_after_error(self):
+        '''Held nodes are also released if a simulation fails.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        ode = model.transform_bool_to_continuous()
+        events = [{"time": 1, "node": "A", "value": 0, "duration": 10},
+                  {"time": 2, "node": "unknown", "value": 0}]
+        with self.assertRaises(KeyError):
+            model.continuous_simulation(node_events=events, ode_system=ode,
+                                        t_max=5)
+        self.assertEqual(ode.off_nodes, set())
+
+    def test_off_nodes_set_by_user_are_kept(self):
+        '''Nodes held with ODE.update stay held, also when an event holds
+        and releases another node.'''
+        model = BoolDogModel.from_bnet("A, !B\nB, B")
+        ode = model.transform_bool_to_continuous()
+        a, b = model.index["A"], model.index["B"]
+        ode.update(off_nodes=[a])
+        event = {"time": 1, "node": "B", "value": 0, "duration": 1}
+        for _ in range(2):
+            result = model.continuous_simulation(
+                node_events=event, ode_system=ode, t_max=5,
+                initial_state={"A": 0.3, "B": 0})
+            np.testing.assert_array_equal(result.y[:, a], 0.3)
+            self.assertEqual(ode.off_nodes, {a})
+
     def test_export(self):
         '''export() writes the transform name and node list to the output
         file.'''
@@ -539,6 +680,141 @@ class TestContinuousSimulation(unittest.TestCase):
                         self.assertEqual(line.get_linewidth(), 1.5)
                         self.assertEqual(line.get_linestyle(), ":")
                 matplotlib.pyplot.close(fig)
+
+
+class TestBehaviour(unittest.TestCase):
+    '''Detecting settled and oscillating simulations (#42).'''
+
+    def simulate(self, path, t_max=120, events=(), **kwargs):
+        '''Sustained ABA from t=20, with PP2C_basal held at 0.25.'''
+        model = BoolDogModel.from_bnet(path)
+        return model.continuous_simulation(
+            t_max=t_max, max_step=0.1,
+            node_events=[{"time": 0, "node": "PP2C_basal", "value": 0.25,
+                          "duration": t_max},
+                         {"time": 20, "node": "ABA", "value": 1,
+                          "duration": t_max - 20}, *events],
+            initial_state={"default": 0, "PP2C_basal": 0.25, "PP2C_p": 0.25,
+                           "PP2C": 0.25}, **kwargs)
+
+    def test_oscillating(self):
+        '''Period and amplitude match those of the reference solution in
+        benchmarks/results/max_step_accuracy.tsv.'''
+        behaviour = self.simulate(
+            BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE).behaviour()
+        self.assertEqual(behaviour.status, "oscillating")
+        self.assertEqual(behaviour.since, 20)
+        self.assertAlmostEqual(behaviour.period["RD29"], 7.023, delta=0.05)
+        self.assertAlmostEqual(behaviour.amplitude["RD29"], 0.732, delta=0.005)
+        self.assertNotIn("ABA", behaviour.unsettled)
+        self.assertNotIn("PP2C_basal", behaviour.unsettled)
+
+    def test_settled(self):
+        behaviour = self.simulate(
+            BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE).behaviour()
+        self.assertEqual(behaviour.status, "settled")
+        self.assertEqual(behaviour.unsettled, [])
+        self.assertEqual(behaviour.period, {})
+
+    def test_too_short(self):
+        '''Too few cycles, and a steady state that is not reached yet.'''
+        for path in (BooleanNetworkExamples.ABA_FEEDBACK_ESCAPE_FILE,
+                     BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE):
+            with self.subTest(path):
+                behaviour = self.simulate(path, t_max=24).behaviour()
+                self.assertEqual(behaviour.status, "not settled")
+                self.assertIn("PP2C", behaviour.unsettled)
+
+    def test_only_after_last_event(self):
+        '''A settled model that was perturbed just before the end.'''
+        behaviour = self.simulate(
+            BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE,
+            events=[{"time": 119, "node": "RD29", "value": 0}]).behaviour()
+        self.assertEqual(behaviour.status, "not settled")
+        self.assertEqual(behaviour.since, 119)
+        self.assertEqual(behaviour.unsettled, ["RD29"])
+
+    def test_slow_node_is_not_settled(self):
+        '''A slow node changes little, but is far from its target.'''
+        for kwargs in ({"tau": 1e4}, {"transform": "squad", "gamma": 1e-4}):
+            with self.subTest(**kwargs):
+                model = BoolDogModel.from_bnet("A, 0")
+                result = model.continuous_simulation(
+                    t_max=5, max_step=0.1, initial_state=0.5, **kwargs)
+                self.assertEqual(result.behaviour().status, "not settled")
+
+    def test_damped_oscillation_is_not_a_cycle(self):
+        '''A negative feedback loop with a slowly decreasing amplitude.'''
+        model = BoolDogModel.from_bnet("A, !C\nB, A\nC, B")
+        result = model.continuous_simulation(
+            t_max=40, max_step=0.1, n=3.5,
+            initial_state={"A": 1, "B": 0, "C": 0})
+        behaviour = result.behaviour()
+        self.assertEqual(behaviour.status, "not settled")
+        self.assertEqual(behaviour.unsettled, ["A", "B", "C"])
+        self.assertEqual(behaviour.period, {})
+        # there are enough peaks, it is their height that differs
+        self.assertEqual(result.behaviour(cycle_tol=10).status, "oscillating")
+
+    def test_very_slowly_damped_oscillation(self):
+        '''The last few cycles are similar, but the amplitude decreases over
+        the whole simulation.'''
+        model = BoolDogModel.from_bnet("A, !C\nB, A\nC, B")
+        for t_max in (120, 240):
+            with self.subTest(t_max=t_max):
+                result = model.continuous_simulation(
+                    t_max=t_max, max_step=0.1, n=3.55,
+                    initial_state={"A": 1, "B": 0, "C": 0})
+                self.assertEqual(result.behaviour().status, "not settled")
+
+    def test_target_above_one(self):
+        '''With gamma < 1, SQUAD nodes move towards a value above 1, but
+        stop at 1.'''
+        for bnet, start in (("A, 1", 0), ("A, A", 1)):
+            for gamma in (0, 0.5, 0.9, 1, 2):
+                with self.subTest(bnet=bnet, gamma=gamma):
+                    result = BoolDogModel.from_bnet(bnet).continuous_simulation(
+                        t_max=60, max_step=0.1, initial_state=start,
+                        transform="squad", gamma=gamma)
+                    self.assertEqual(result.behaviour().status, "settled")
+
+    def test_hold_until_end_with_rounding_error(self):
+        '''A hold that ends at t_max, apart from a rounding error.'''
+        self.assertLess(19.9 + 17.2, 37.1)
+        result = BoolDogModel.from_bnet("A, !B\nB, B").continuous_simulation(
+            t_max=37.1, max_step=0.1,
+            node_events={"time": 19.9, "node": "A", "value": 0,
+                         "duration": 17.2})
+        self.assertEqual(result.behaviour().status, "settled")
+
+    def test_since(self):
+        '''The end of a hold counts, unless it was replaced or is after the
+        end of the simulation.'''
+        def hold(time, duration):
+            return {"time": time, "node": "A", "value": 0,
+                    "duration": duration}
+        for events, since in (([], 0), ([hold(1, 4)], 5), ([hold(1, 50)], 1),
+                              ([hold(1, 10), hold(5, 50)], 5)):
+            with self.subTest(events=events):
+                result = BoolDogModel.from_bnet("A, 1").continuous_simulation(
+                    t_max=20, max_step=0.1, node_events=events)
+                self.assertEqual(result.behaviour().since, since)
+
+    def test_final_dxdt_keeps_held_nodes(self):
+        '''Nodes held at the end are constant in final_dxdt, but released in
+        the ODE system.'''
+        result = BoolDogModel.from_bnet("A, 1").continuous_simulation(
+            t_max=5, max_step=0.1,
+            node_events={"time": 1, "node": "A", "value": 0, "duration": 10})
+        self.assertEqual(result.final_dxdt(0, np.zeros(1))[0], 0)
+        self.assertEqual(result.ode_system.dxdt(0, np.zeros(1))[0], 1)
+
+    def test_independent_of_later_use_of_ode_system(self):
+        '''The ODE system can be reused with other nodes held.'''
+        result = self.simulate(BooleanNetworkExamples.ABA_NO_FEEDBACK_FILE,
+                               t_max=24)
+        result.ode_system.update(off_nodes=range(len(result.network)))
+        self.assertEqual(result.behaviour().status, "not settled")
 
 
 if __name__ == '__main__':

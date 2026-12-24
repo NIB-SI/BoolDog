@@ -1,7 +1,11 @@
+import contextlib
+import io
+import logging
 import unittest
 from unittest.mock import patch
 
 from booldog import BoolDogModel
+from booldog.io.cytoscape import silence_py4cytoscape
 
 try:
     import py4cytoscape
@@ -47,6 +51,43 @@ class TestMakeAnimation(unittest.TestCase):
         p4c.set_current_network.assert_called_once_with(5)
         self.assertLess(names.index("set_current_network"),
                         names.index("select_all_nodes"))
+
+
+@unittest.skipIf(py4cytoscape is None, "py4cytoscape is not installed")
+class TestSilencePy4cytoscape(unittest.TestCase):
+
+    def setUp(self):
+        self.addCleanup(silence_py4cytoscape, True)
+
+    @staticmethod
+    def _error_output():
+        """What py4cytoscape prints when it creates an error."""
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            error = py4cytoscape.exceptions.CyError("some error")
+        assert "some error" in str(error)
+        return err.getvalue()
+
+    def test_printed_errors(self):
+        self.assertEqual(self._error_output(), "")  # silenced on import
+        silence_py4cytoscape(False)
+        self.assertIn("some error", self._error_output())
+        silence_py4cytoscape(True)
+        silence_py4cytoscape(True)
+        self.assertEqual(self._error_output(), "")
+        silence_py4cytoscape(False)
+        self.assertIn("some error", self._error_output())
+
+    def test_loggers(self):
+        """The log of requests is kept from the root logger, but not from the
+        log file."""
+        detail = logging.getLogger("py4...")
+        summary = logging.getLogger("py4...S")
+        self.assertFalse(detail.propagate)
+        self.assertFalse(summary.isEnabledFor(logging.ERROR))
+        self.assertTrue(detail.isEnabledFor(logging.DEBUG))
+        silence_py4cytoscape(False)
+        self.assertTrue(detail.propagate)
+        self.assertTrue(summary.isEnabledFor(logging.INFO))
 
 
 if __name__ == "__main__":

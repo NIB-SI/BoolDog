@@ -134,8 +134,11 @@ class ODE():
         '''booldog.BoolDogModel : the underlying Boolean network.'''
         self.transform = transform
         '''str : name of the transform used to build this ODE system.'''
+        self.off_nodes = set()
+        '''set of int : indices of the nodes held constant, set with
+        `update`.'''
 
-        logger.info("Creating ODE system for %s.", transform)
+        logger.debug("Creating ODE system for %s.", transform)
 
     def event_function(self, t, x, event_t, *args):
         '''Event function for `events` of `scipy.integrate.solve_ivp`.
@@ -164,6 +167,13 @@ class ODE():
     `scipy.integrate.solve_ivp` stops integration as soon as it
     triggers.'''
 
+    @property
+    def time_scale(self):
+        '''ndarray : per node, the factor between its rate of change and its
+        distance from the value it is moving towards. 1 unless a subclass
+        defines it.'''
+        return np.ones(self.n)
+
     def update(self, off_nodes=None):
         ''' Recompute and reset `self.dxdt`.
 
@@ -177,7 +187,8 @@ class ODE():
             List of node **indices** to set derivative to 0,
             i.e. these nodes will remain constant in simulation.
         '''
-        self.dxdt = self._get_system(off_nodes=off_nodes)
+        self.off_nodes = set() if off_nodes is None else set(off_nodes)
+        self.dxdt = self._get_system(off_nodes=self.off_nodes)
 
 
 ##############################
@@ -279,6 +290,11 @@ class BooleCubeODE(ODE):
         self.dxdt = self._get_system()
         '''function : the ODE system's right-hand side, dx/dt = f(t, x)'''
 
+
+    @property
+    def time_scale(self):
+        '''ndarray : life-time of the species, `param_tau`.'''
+        return self.param_tau
 
     def hill(self, x_array):
         '''Hill-function transform of a state vector.
@@ -465,7 +481,8 @@ class BooleCubeODE(ODE):
                         subterms.append(
                             f'x[{self.boolean_network.index[this_node]}]')
                         str_subterms.append(f'   x[{this_node}] ')
-                term = '*'.join(subterms)
+                # a rule that is always 1 has an empty prime: an empty product
+                term = '*'.join(subterms) or '1'
                 str_term = ' * '.join(str_subterms)
 
                 sums.append(term)
@@ -578,12 +595,28 @@ class SquadODE(ODE):
         # bound (e.g. two fully-active default-weight activators give omega =
         # -1/3), whereas "+1" here (as implemented below) correctly gives
         # omega = 1 when fully activated with no inhibitors.
-        self._a1 = (1 + self._A1) / self._A1
+        # Not finite for nodes without activators or without inhibitors, see
+        # `_omega`.
+        with np.errstate(divide="ignore"):
+            self._a1 = (1 + self._A1) / self._A1
         self._B1 = self.inhibitions.dot(col_ones)
-        self._b1 = (1 + self._B1) / self._B1
+        with np.errstate(divide="ignore"):
+            self._b1 = (1 + self._B1) / self._B1
+
+        # nodes with a constant rule of 1, which have no regulators either
+        self._always_on = np.array(
+            [{} in network.primes[node][1] for node in network.node_ids],
+            dtype=bool)
 
         self.dxdt = self._get_system()
         '''function : the ODE system's right-hand side, dx/dt = f(t, x)'''
+
+    @property
+    def time_scale(self):
+        '''ndarray : inverse of the decay rate, ``1 / param_gamma`` (1 for
+        nodes that do not decay).'''
+        no_decay = self.param_gamma == 0
+        return 1 / np.where(no_decay, 1, self.param_gamma)
 
     def _omega(self, x):
         '''
@@ -595,15 +628,19 @@ class SquadODE(ODE):
         x = ensure_ndarray(x)
 
         a_x = self.activations.dot(x)
-        a = ensure_ndarray(self._a1 * a_x / (1+a_x))
+        # inf * 0 for nodes without activators, replaced below
+        with np.errstate(invalid="ignore"):
+            a = ensure_ndarray(self._a1 * a_x / (1+a_x))
         a[~np.isfinite(a)] = 1
 
         b_x = self.inhibitions.dot(x)
-        b = ensure_ndarray(self._b1 * b_x / (1+b_x))
+        with np.errstate(invalid="ignore"):
+            b = ensure_ndarray(self._b1 * b_x / (1+b_x))
         b[~np.isfinite(b)] = 0
 
         o = ensure_ndarray(a * (1-b))
         o[np.where(self._A1 + self._B1 == 0)] = 0
+        o[self._always_on] = 1
 
         return o
 

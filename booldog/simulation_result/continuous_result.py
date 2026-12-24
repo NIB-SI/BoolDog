@@ -4,10 +4,13 @@ Contains :class:`ContinuousSimulationResult`, returned by
 :py:meth:`~booldog.continuous.semi_quantitative.ContinuousMixin.continuous_simulation`.
 '''
 
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import math
 import matplotlib.pyplot as plt
+import numpy as np
+from scipy.signal import find_peaks
 
 from booldog.resources import mpl_style_sheet
 from booldog.utils import file_writable, get_pkg_version
@@ -15,6 +18,25 @@ from booldog.utils import file_writable, get_pkg_version
 import logging
 
 logger = logging.getLogger(__name__)
+
+@dataclass
+class ContinuousBehaviour():
+    '''Whether a continuous simulation settled or oscillates, see
+    :py:meth:`ContinuousSimulationResult.behaviour`.'''
+
+    status: str
+    '''str : ``"settled"``, ``"oscillating"`` or ``"not settled"``.'''
+    since: float
+    '''float : time of the last node event; only the simulation after it is
+    considered.'''
+    unsettled: list = field(default_factory=list)
+    '''list of str : nodes that are still changing.'''
+    period: dict = field(default_factory=dict)
+    '''dict of str to float : period of each node with a stable cycle.'''
+    amplitude: dict = field(default_factory=dict)
+    '''dict of str to float : amplitude (peak minus trough) of each node with
+    a stable cycle.'''
+
 
 class ContinuousSimulationResult():
     """Class to contain the result of a continuous (semi-quantitative) ODE
@@ -29,7 +51,8 @@ class ContinuousSimulationResult():
                  y,
                  ode_system,
                  node_events=None,
-                 edge_events=None):
+                 edge_events=None,
+                 last_event_t=None):
         '''
         Parameters
         ----------
@@ -54,6 +77,9 @@ class ContinuousSimulationResult():
         edge_events : list or None, optional
             Edge perturbation events; not currently implemented upstream
             (see Notes).
+        last_event_t : float or None, optional
+            Time of the last node event that was applied, including the end
+            of a hold. None if there were no events.
         '''
 
         # copy Network so that edits to original do not affect this object
@@ -64,6 +90,14 @@ class ContinuousSimulationResult():
         '''ODE : the :class:`~booldog.continuous.ode_factory.BooleCubeODE` or
         :class:`~booldog.continuous.ode_factory.SquadODE` instance used to
         generate this simulation.'''
+
+        self.final_dxdt = ode_system.dxdt
+        '''function : the right-hand side dx/dt = f(t, x) at the end of the
+        simulation, in which nodes that were held at that time are constant.
+        They are released in `ode_system`, so that it can be reused.'''
+
+        self.last_event_t = last_event_t
+        '''float or None : time of the last node event that was applied.'''
 
         self.t = t
         '''ndarray : 1D array of time-points of the simulation.'''
@@ -80,6 +114,87 @@ class ContinuousSimulationResult():
         self.edge_events = edge_events
         '''list or None : edge perturbation events; not currently implemented
         upstream.'''
+
+    def behaviour(self, tol=1e-3, min_cycles=3, cycle_tol=0.05):
+        '''Check whether the simulation settled in a steady state or
+        oscillates.
+
+        Parameters
+        ----------
+        tol : float, optional
+            Tolerance on the distance between the value of a node and the
+            value it is moving towards. A node is also considered to be
+            unsettled if others are, and its own value varies by more than
+            `tol`. Default 0.001.
+        min_cycles : int, optional
+            Number of repeats needed to report an oscillation. Default 3.
+        cycle_tol : float, optional
+            Largest relative difference in period between these repeats, and
+            in amplitude between all repeats in the second half of the time
+            after the last node event. Default 0.05.
+
+        Returns
+        -------
+        ContinuousBehaviour
+            With `status`:
+
+            - ``"settled"``: no node is changing at the end of the simulation.
+            - ``"oscillating"``: all nodes that are changing have a stable
+              cycle. Their `period` and `amplitude` are given.
+            - ``"not settled"``: anything else, e.g. a slow approach to a
+              steady state, a damped oscillation, or too few cycles. Simulate
+              for longer (a larger `t_max`) to tell these apart.
+
+        Notes
+        -----
+        Settled nodes are found from the ODE system at the end of the
+        simulation, including any nodes held by an event, and not from the
+        simulated values: a slow node can seem constant over a short time.
+        The rate of change is multiplied by the life-time of the node, so
+        that `tol` means the same for slow and fast nodes. A simulation that
+        passes very slowly close to an unstable steady state can be reported
+        as settled.
+
+        Cycles are found from the peaks in the second half of the time after
+        the last node event, which should therefore contain at least
+        ``min_cycles + 1`` peaks. The simulation should have several
+        time-points per cycle. An oscillation whose amplitude decreases by
+        less than `cycle_tol` over that time cannot be told apart from a stable
+        cycle. If in doubt, check that the amplitude is the same with a larger
+        `t_max`. Cycles with several peaks of different heights
+        are reported as ``"not settled"``.
+        '''
+        if min_cycles < 1:
+            raise ValueError("min_cycles should be at least 1.")
+
+        t_end = self.t[-1]
+        since = self.t[0] if self.last_event_t is None else self.last_event_t
+
+        # Values are limited to [0, 1], so a node that is moving towards a
+        # value outside of it (e.g. SQUAD with gamma < 1) stops at the limit.
+        # This also makes a copy, since dxdt changes its input.
+        x = np.clip(self.y[-1], 0, 1)
+        target = x + self.final_dxdt(t_end, x.copy()) * self.ode_system.time_scale
+        distance = np.abs(np.clip(target, 0, 1) - x)
+        if distance.max() <= tol:
+            return ContinuousBehaviour("settled", float(since))
+
+        tail = self.t >= (since + t_end) / 2
+        t, y = self.t[tail], np.clip(self.y[tail], 0, 1)
+        changing = (distance > tol) | (np.ptp(y, axis=0) > tol)
+
+        result = ContinuousBehaviour("not settled", float(since))
+        for node, i in self.network.index.items():
+            if not changing[i]:
+                continue
+            result.unsettled.append(node)
+            cycle = _find_cycle(t, y[:, i], min_cycles, cycle_tol)
+            if cycle is not None:
+                result.period[node], result.amplitude[node] = cycle
+
+        if len(result.period) == len(result.unsettled):
+            result.status = "oscillating"
+        return result
 
     def export(self, outfile, decimals=5):
         '''
@@ -394,3 +509,39 @@ class ContinuousSimulationResult():
 
         if title:
             ax.set_title(title)
+
+
+def _find_cycle(t, y, min_cycles, cycle_tol):
+    '''Period and amplitude of the last `min_cycles` cycles of a curve, if
+    the amplitude is stable over the whole curve.
+
+    Parameters
+    ----------
+    t, y : ndarray
+        Time-points and values.
+    min_cycles : int
+        Number of repeats needed.
+    cycle_tol : float
+        Largest relative difference in period and amplitude between them.
+
+    Returns
+    -------
+    tuple of float, or None
+        Period and amplitude, or None if there is no stable cycle.
+    '''
+    # ignore small peaks, e.g. from the solver
+    peaks, _ = find_peaks(y, prominence=np.ptp(y) / 2)
+    if len(peaks) < min_cycles + 1:
+        return None
+
+    troughs = np.array([y[start:end].min()
+                        for start, end in zip(peaks[:-1], peaks[1:])])
+    periods = np.diff(t[peaks])
+    amplitudes = y[peaks[1:]] - troughs
+    # Compare all amplitudes: they can decrease too slowly to see in a few
+    # cycles. The periods are less precise, as they depend on the time step.
+    periods, last_amplitudes = periods[-min_cycles:], amplitudes[-min_cycles:]
+    for values in (periods, amplitudes):
+        if np.ptp(values) > cycle_tol * values.mean():
+            return None
+    return float(periods.mean()), float(last_amplitudes.mean())

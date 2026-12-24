@@ -8,6 +8,7 @@ from itertools import product
 import re
 import os
 import logging
+import networkx as nx
 import numpy as np
 
 from pyboolnet.interaction_graphs import primes2igraph
@@ -15,11 +16,14 @@ from pyboolnet.prime_implicants import is_constant, find_successors, find_predec
 from pyboolnet.state_space import list_states_in_subspace
 from pyboolnet.state_space import state2str
 from pyboolnet.state_transition_graphs import primes2stg
-from pyboolnet.trap_spaces import compute_steady_states
-from pyboolnet.prime_implicants import find_inputs
+from pyboolnet.trap_spaces import compute_steady_states, compute_trap_spaces
+from pyboolnet.prime_implicants import find_constants, find_inputs
+from pyboolnet.prime_implicants import percolate
 from pyboolnet.external.bnet2primes import bnet_text2primes
 
-from booldog.simulation_result import BooleanSimulationResult, BooleanStateSpace
+from booldog.simulation_result import (BooleanAttractor,
+                                       BooleanSimulationResult,
+                                       BooleanStateSpace)
 from booldog.classes import BoolDogNode
 from booldog.utils import ensure_ndarray
 from booldog.utils.decorators import validate_node_argument
@@ -223,7 +227,8 @@ class BooleanNetworkMixin():
         Raises
         ------
         ValueError
-            If `update` is not one of the schemes above.
+            If `update` is not one of the schemes above, or if
+            `initial_states` is an empty `BooleanStateSpace`.
 
         Notes
         ----------
@@ -264,6 +269,8 @@ class BooleanNetworkMixin():
         else:
 
             if isinstance(initial_states, BooleanStateSpace):
+                if len(initial_states) == 0:
+                    raise ValueError("initial_states contains no states.")
                 initial_states = initial_states.state_space
 
             stg = primes2stg(self.primes, update, initial_states)
@@ -323,24 +330,182 @@ class BooleanNetworkMixin():
 
         return fringe
 
-    def steady_states(self):
-        '''Compute all steady states (fixed points) of the Boolean network.
+    def steady_states(self, max_output=1000):
+        '''Compute the steady states (fixed points) of the Boolean network.
+
+        Parameters
+        ----------
+        max_output : int, optional
+            Largest number of steady states to return. If there are more, a
+            warning is logged. Default 1000.
 
         Returns
         -------
         BooleanStateSpace
-            The steady states of the network.
+            The steady states of the network. If there are none (e.g. the
+            network only has cyclic attractors), the state space is empty
+            (``len(...) == 0``) and a warning is logged.
 
         Notes
         -----
         This is a wrapper for `pyboolnet.trap_spaces.compute_steady_states`,
         which uses the Potassco ASP solver to compute steady states as a
-        special case of trap spaces (using its defaults, at most 1000
-        steady states are returned).
+        special case of trap spaces.
+
+        Raises
+        ------
+        ValueError
+            If `max_output` is less than 1.
+        RuntimeError
+            If the solver fails.
         '''
 
-        all_steady_states = compute_steady_states(self.primes)
+        if max_output < 1:
+            raise ValueError("max_output should be at least 1.")
+
+        # one more, to know whether there are more than max_output
+        all_steady_states = compute_steady_states(self.primes,
+                                                  max_output=max_output + 1)
+        if len(all_steady_states) > max_output:
+            all_steady_states = all_steady_states[:max_output]
+            logger.warning(
+                "The network has more than %i steady states, only %i are "
+                "returned. Increase max_output to get more.",
+                max_output, max_output)
+        if not all_steady_states:
+            # pyboolnet does not notice if the solver stops without a message.
+            # Every network has a minimal trap space, so that shows whether
+            # the solver works.
+            if not compute_trap_spaces(self.primes, "min", max_output=1):
+                raise RuntimeError(
+                    "The solver of pyboolnet (clasp) failed, so the steady "
+                    "states are unknown.")
+            logger.warning("The network has no steady states.")
         return BooleanStateSpace(self, all_steady_states)
+
+    def attractors(self, update="synchronous", fixed=None, max_states=2**16):
+        '''Compute all attractors, steady states and cycles, for each
+        combination of the network inputs.
+
+        Parameters
+        ----------
+        update : str, optional
+            The update scheme, see :py:meth:`boolean_simulation`. Steady
+            states are the same for all schemes, cycles are not. Default
+            ``"synchronous"``.
+        fixed : dict, optional
+            Nodes to keep fixed, as {node: 0 or 1}, e.g. to only use some of
+            the input combinations. Nodes that are not inputs can also be
+            fixed, e.g. for a knockout. All combinations of the other inputs
+            are used.
+        max_states : int, optional
+            Largest number of states to explore, over all input combinations.
+            Default 65536 (16 free nodes, including inputs). For ``"mixed"``
+            updates, transitions are counted instead: there are up to 3**n for
+            n free nodes, so the default is 10 free nodes.
+
+        Returns
+        -------
+        list of BooleanAttractor
+            Ordered by input combination, then by number of states. With
+            pandas, ``pandas.DataFrame([vars(a) for a in model.attractors()])``
+            gives a table with one row per attractor.
+
+        Raises
+        ------
+        ValueError
+            If `update` or `fixed` is not valid, or if more than `max_states`
+            states have to be explored.
+
+        Notes
+        -----
+        For each input combination, nodes that become constant are removed, and
+        the full state transition graph of the others is searched for terminal
+        strongly connected components. All attractors are found, but the number
+        of states doubles with each node that is not constant.
+
+        `pyboolnet.attractors.compute_attractors` can handle larger networks,
+        but finds a single state of one attractor per minimal trap space, so it
+        can miss attractors.
+        '''
+        if update not in UPDATE_SCHEMES:
+            raise ValueError(
+                f"Unknown update scheme {update!r}, "
+                f"choose one of {', '.join(UPDATE_SCHEMES)}.")
+
+        fixed = dict(fixed or {})
+        for node, state in fixed.items():
+            if node not in self.nodes:
+                raise ValueError(f"{node} is not a node in the network.")
+            if state not in (0, 1):
+                raise ValueError(
+                    f"Invalid state {state!r} for {node}, should be 0 or 1.")
+
+        inputs = self.list_network_inputs()
+        free_inputs = [node for node in inputs if node not in fixed]
+
+        # With mixed updates, each node of a state can change or not, so the
+        # number of transitions is much larger than the number of states.
+        per_node, counted = (3, "transitions") if update == "mixed" else (
+            2, "states")
+
+        def check_size(n_states):
+            if n_states > max_states:
+                raise ValueError(
+                    f"At least {n_states} {counted} have to be explored, more "
+                    f"than max_states={max_states}. Fix some of the nodes "
+                    f"with `fixed` (free inputs: "
+                    f"{', '.join(free_inputs) or 'none'}), or increase "
+                    f"`max_states`.")
+
+        # Check the size before starting on the slow part.
+        check_size(2**len(free_inputs))
+        n_states = 0
+        reduced = []
+        for values in product([0, 1], repeat=len(free_inputs)):
+            constants = {**fixed, **dict(zip(free_inputs, values))}
+            primes = percolate(self.primes, add_constants=constants, copy=True)
+            constants = find_constants(primes)
+            free = {node: p for node, p in primes.items()
+                    if node not in constants}
+            n_states += per_node**len(free)
+            check_size(n_states)
+            reduced.append((constants, free))
+
+        attractors = []
+        for constants, free in reduced:
+            # an empty network has a single, empty state
+            components = [[""]]
+            if free:
+                stg = primes2stg(free, update)
+                components = [
+                    self._order_attractor(stg, component, update)
+                    for component in nx.attracting_components(stg)]
+                components.sort(key=lambda states: (len(states), states))
+
+            names = sorted(free)
+            for component in components:
+                states = [{**constants, **dict(zip(names, map(int, state)))}
+                          for state in component]
+                states = [{node: state[node] for node in self.node_ids}
+                          for state in states]
+                attractors.append(BooleanAttractor(
+                    inputs={node: constants[node] for node in inputs},
+                    is_steady=len(states) == 1,
+                    n_states=len(states),
+                    states=BooleanStateSpace(self, states)))
+        return attractors
+
+    @staticmethod
+    def _order_attractor(stg, component, update):
+        '''List the states of an attractor, starting from the first in
+        sorted order: along the cycle for synchronous updates, else sorted.'''
+        if update != "synchronous":
+            return sorted(component)
+        states = [min(component)]
+        while len(states) < len(component):
+            states.append(next(iter(stg.successors(states[-1]))))
+        return states
 
     @validate_node_argument
     def get_parents(self, node_id):

@@ -24,6 +24,7 @@ Some tests and modules need optional extras that are not part of the base `uv sy
 - `booldog/io/biomodels.py` (BioModels download API) needs the `biomodels` extra
   (`requests`), needed to run `tests/test_biomodels.py`.
 - `tests/test_io.py` exercises the `networks` extra (`igraph`).
+- Node and rule metadata (`BoolDogNode.annotations`, `RuleInfo`) is read and written by `SBMLMetadata` in `booldog/io/sbml.py`; `update_node` keeps track of changed rules.
 - SBML-qual support (`booldog/io/sbml.py`) needs the `sbml` extra (`python-libsbml`, `tabularqual`).
 - Cytoscape export (`booldog/io/cytoscape.py`, `booldog/utils/cytoscape_utils.py`) needs the
   `cytoscape` extra (`py4cytoscape`).
@@ -92,9 +93,10 @@ than `network.py` itself. `network.py` only owns `__init__`, node/index bookkeep
   any mutation of node rules must invalidate this cache (see
   `BooleanNetworkModificationMixin._update_model_object`).
 - **`booldog/boolean/`** — `boolean.py` has read-only Boolean-network operations
-  (state-space generation, `boolean_simulation`, `steady_states`, parent/child lookups);
+  (state-space generation, `boolean_simulation`, `steady_states`, `attractors`, parent/child
+  lookups);
   `modifications.py` has structural edits (`add_node`, `remove_node(s)`, `update_node`,
-  `modify_network`) plus a `Modification`/`ModificationTypes` audit trail
+  `modify_network`, and `fix_nodes`, which returns a new model) plus a `Modification`/`ModificationTypes` audit trail
   (`self.modifications`) recording changes made to a model.
 - **`booldog/continuous/`** — semi-quantitative/continuous relaxations of the Boolean
   model. `semi_quantitative.py`'s `ContinuousMixin` is the public entry point
@@ -114,11 +116,13 @@ than `network.py` itself. `network.py` only owns `__init__`, node/index bookkeep
 - **`booldog/simulation_result/`** — result objects returned by simulations, not by
   `BoolDogModel` itself: `BooleanStateSpace`/`BooleanSimulationResult` (from
   `boolean_simulation`, includes state-transition-graph plotting/animation) and
-  `ContinuousSimulationResult` (from `continuous_simulation`, includes time-series plotting).
+  `ContinuousSimulationResult` (from `continuous_simulation`, includes time-series plotting, and
+  `behaviour()` to detect settled and oscillating runs).
 - **`booldog/utils/`** — `boolean_normal_forms.py` (functions ↔ minimal DNF via pyboolnet),
   `decorators.py` (e.g. `@validate_node_argument`, which normalizes a `BoolDogNode`-or-id
   argument and checks membership in `self.node_ids` — used throughout the mixins), `misc.py`
-  (array/parameter coercion helpers, re-exported via `from .misc import *`), `logger.py`.
+  (array/parameter coercion helpers, re-exported via `from .misc import *`), `logger.py`
+  (`set_log_level`; importing BoolDog should not configure logging).
 - **`booldog/resources/`** — packaged static assets (Cytoscape style XML, matplotlib
   stylesheet), located via `get_resource_file_path` rather than hardcoded paths.
 
@@ -129,4 +133,5 @@ than `network.py` itself. `network.py` only owns `__init__`, node/index bookkeep
 - **`squad/`** — a Dockerized build of the third-party SQUAD tool, unrelated to the Python
   package's build/test pipeline; see `squad/README.md` for Docker usage.
 - **`tutorials/`** — Jupyter notebooks that double as user-facing docs, embedded into the
-  Sphinx build via `nbsphinx`/`nbsphinx_link`.
+  Sphinx build via `nbsphinx`/`nbsphinx_link`. Rerun them with `tutorials/run-tutorials.sh`
+  (needs Cytoscape, see `CONTRIBUTING.md`).
