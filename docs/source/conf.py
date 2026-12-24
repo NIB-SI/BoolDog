@@ -12,6 +12,7 @@
 #
 import os
 import sys
+import tomllib
 
 # -- Project information -----------------------------------------------------
 
@@ -19,8 +20,11 @@ project = 'BoolDog'
 copyright = '2020-2026 National Institute of Biology, Slovenia'
 author = 'Carissa Bleker'
 
-# The full version, including alpha/beta/rc tags
-release = '0.2.0'
+# The full version, including alpha/beta/rc tags. Read from pyproject.toml,
+# where the Release workflow bumps it.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       '..', '..', 'pyproject.toml'), 'rb') as _f:
+    release = tomllib.load(_f)['project']['version']
 
 
 # -- General configuration ---------------------------------------------------

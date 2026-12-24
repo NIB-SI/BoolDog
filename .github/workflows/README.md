@@ -22,12 +22,17 @@ exactly due to an upstream GraphML edge-id regression in `igraph>=1.0.0`
 Python versions have equivalent wheel coverage.
 
 macOS legs of both jobs are `continue-on-error: true`. GitHub's
-`macos-latest` runners are Apple Silicon, and pyboolnet ships an Intel-only
-`BNetToPrime` binary that crashes on any `BoolDogModel` instantiation there
-([NIB-SI/BoolDog#6](https://github.com/NIB-SI/BoolDog/issues/6)). That's an
-upstream pyboolnet issue, not fixable here — macOS stays in the matrix for
-visibility (and so it turns green automatically once upstream is fixed),
-but doesn't block the pipeline.
+`macos-latest` runners are Apple Silicon, and pyboolnet ships Intel-only
+binaries. The runners have Rosetta 2, so models load
+([NIB-SI/BoolDog#6](https://github.com/NIB-SI/BoolDog/issues/6)), but
+`steady_states()` fails: pyboolnet pipes `gringo` into `clasp`, and `clasp`
+reports `parse error in line 0: bad input stream`. The tests that call
+`steady_states()` and the basic tutorial therefore fail on macOS. It stays in
+the matrix for visibility, but doesn't block the pipeline.
+
+macOS jobs can also be cancelled after about 15 minutes without having
+started ("The job was not acquired by Runner"). GitHub then had no macOS
+runner available, and it says nothing about the code.
 
 ## Skipping cells that need external/interactive tools
 
