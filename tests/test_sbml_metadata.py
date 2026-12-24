@@ -1,6 +1,7 @@
 """
 Test the metadata of SBML-qual models, and marking rules that were changed.
 """
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,9 @@ import libsbml
 
 from booldog import BoolDogModel
 from booldog.classes import RuleInfo
+from booldog.io import biomodels
 from booldog.io.sbml import BoolDogSBMLException
+from test_biomodels import my_vcr
 
 DOI = "https://identifiers.org/doi:10.1000/x"
 PMID = "https://identifiers.org/pubmed:1"
@@ -196,6 +199,119 @@ class TestChangedRules(MetadataTestCase):
         self.assertEqual(info.original_rule, "B & C")
         self.assertEqual(info.change, "fixed nodes: C=1")
         self.assertIn("(fixed nodes: C=1)", self.text())
+
+
+class TestBioModels(MetadataTestCase):
+    """Round trips of the model in the tutorials, BIOMD0000000562. It only has
+    annotations on the model, so some are added to nodes and rules."""
+
+    NODE = {"is": ["https://identifiers.org/uniprot:P00533"],
+            "isVersionOf": ["https://identifiers.org/GO:0004672"]}
+    RULE = {"isDescribedBy": [PMID, DOI],
+            "isPartOf": ["https://identifiers.org/kegg.pathway:hsa04012"]}
+
+    def setUp(self):
+        super().setUp()
+        with my_vcr.use_cassette("test_fetch_model.yaml"):
+            biomodels.fetch_model(biomodels.EXAMPLE_MODEL_ID,
+                                  local_file=self.file)
+        self.original = self.creators_and_dates()
+        self.model = BoolDogModel.from_sbmlqual(self.file)
+
+    def creators_and_dates(self):
+        return re.findall(
+            r"<(vCard:Family|vCard:Given|vCard:EMAIL|dcterms:W3CDTF)>([^<]+)",
+            self.text())
+
+    def annotate(self):
+        """Add references to all nodes and rules, different for each."""
+        for i, node in enumerate(self.model.nodes.values()):
+            node.annotations = {
+                **self.NODE, "isEncodedBy": [f"https://identifiers.org/hgnc:{i}"]}
+            node.notes = f"node {i}"
+            if node.rule_info:
+                node.rule_info.annotations = {
+                    **self.RULE, "is": [f"https://identifiers.org/reactome:{i}"]}
+                node.rule_info.notes = f"rule {i}"
+
+    def tabularqual(self, model):
+        """Write SBML-qual, convert it to a spreadsheet, and read that."""
+        from tabularqual import convert_sbml_to_spreadsheet
+        model.to_sbmlqual(self.file)
+        spreadsheet = str(Path(self.file).with_suffix(".xlsx"))
+        convert_sbml_to_spreadsheet(self.file, spreadsheet)
+        return BoolDogModel.from_tabularqual(spreadsheet)
+
+    @staticmethod
+    def same_form(annotations):
+        """TabularQual changes http://identifiers.org/pubmed/1 to
+        https://identifiers.org/pubmed:1"""
+        return {q: {re.sub(r"^https?://identifiers.org/(\w[\w.]*)[:/]", r"\1:", i)
+                    for i in ids} for q, ids in annotations.items()}
+
+    def assert_same_model(self, read):
+        self.assertEqual(set(read.nodes), set(self.model.nodes))
+        self.assertEqual(read.primes, self.model.primes)
+
+    def test_sbml(self):
+        read = self.round_trip(self.model)
+        self.assert_same_model(read)
+        self.assertEqual(read.nodes, self.model.nodes)
+        info, expected = read.modelinfo, self.model.modelinfo
+        self.assertEqual(len(expected.annotations), 5)
+        for name in ("identifier", "name", "annotations", "notes",
+                     "compartments"):
+            self.assertEqual(getattr(info, name), getattr(expected, name))
+        self.assertGreater(len(self.original), 4)
+        self.assertEqual(self.creators_and_dates(), self.original)
+
+    def test_sbml_with_references(self):
+        self.annotate()
+        first = self.round_trip(self.model)
+        self.assert_same_model(first)
+        for node_id, node in self.model.nodes.items():
+            read = first.nodes[node_id]
+            self.assertEqual(read.annotations, node.annotations)
+            self.assertIn(node.notes, read.notes)
+            self.assertEqual(read.rule_info is None, node.rule_info is None)
+            if node.rule_info:
+                self.assertEqual(read.rule_info.annotations,
+                                 node.rule_info.annotations)
+                self.assertIn(node.rule_info.notes, read.rule_info.notes)
+        self.assertEqual(self.round_trip(first).nodes, first.nodes)
+
+    def test_tabularqual(self):
+        self.annotate()
+        read = self.tabularqual(self.model)
+        self.assert_same_model(read)
+        self.assertEqual(self.same_form(read.modelinfo.annotations),
+                         self.same_form(self.model.modelinfo.annotations))
+        for node_id, node in self.model.nodes.items():
+            other = read.nodes[node_id]
+            self.assertEqual(self.same_form(other.annotations),
+                             self.same_form(node.annotations))
+            self.assertIn(node.notes, other.notes)
+            self.assertEqual(other.compartment, node.compartment)
+            if node.rule_info:
+                self.assertEqual(self.same_form(other.rule_info.annotations),
+                                 self.same_form(node.rule_info.annotations))
+                self.assertIn(node.rule_info.notes, other.rule_info.notes)
+
+    def test_changed_rule(self):
+        """In a spreadsheet, the original rule is only in the notes."""
+        self.annotate()
+        original = self.model.nodes["erk"].rule_info.annotations
+        changed = self.model.fix_nodes({"mek": 1})
+        info = self.round_trip(changed).nodes["erk"].rule_info
+        self.assertEqual((info.original_annotations, info.annotations),
+                         (original, {}))
+        self.assertEqual(info.change, "fixed nodes: mek=1")
+
+        info = self.tabularqual(changed).nodes["erk"].rule_info
+        self.assertEqual(info.annotations, {})
+        self.assertFalse(info.modified)
+        self.assertIn("Rule changed with BoolDog", info.notes)
+        self.assertIn(PMID, info.notes)
 
 
 if __name__ == "__main__":
