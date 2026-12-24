@@ -132,11 +132,30 @@ them and the notes, and add the ones that are right:
 
 .. code:: python
 
+   model.update_node("PP2C", "PP2C_p & !PYL")
+   model.annotate_rule("PP2C", {"isDescribedBy": ["pubmed:1234567"]})
+
+   # or together
    model.update_node("PP2C", "PP2C_p & !PYL",
                      annotations={"isDescribedBy": ["pubmed:1234567"]})
+
    node.rule_info.modified              # True
    node.rule_info.original_rule
    node.rule_info.original_annotations
+
+If none of the references are right, ``model.annotate_rule("PP2C")`` marks the
+rule as checked. Rules that are not checked give a warning again in
+``to_sbmlqual``.
+
+``annotate_rule`` and ``annotate_node`` can be used at any time, also if the
+rule was not changed. They add references, or replace them with
+``replace=True``, and can change the notes:
+
+.. code:: python
+
+   model.annotate_node("PP2C", {"isVersionOf": ["GO:0004722"]})
+   model.annotate_rule("PP2C", {"isDescribedBy": ["pubmed:1234567"]},
+                       notes="Only in guard cells", replace=True)
 
 In SBML-qual, a changed rule has a note with the original rule and its
 references. They are also kept in an annotation of BoolDog, so that they are

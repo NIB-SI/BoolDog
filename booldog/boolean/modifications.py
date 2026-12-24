@@ -37,6 +37,27 @@ def _same_logic(rule, other):
     return primes["rule"] == primes["other"]
 
 
+def _add_annotations(info, annotations):
+    '''Add references to a `BoolDogNode` or `RuleInfo`.'''
+    for qualifier, ids in annotations.items():
+        present = info.annotations.setdefault(qualifier, [])
+        for i in [ids] if isinstance(ids, str) else ids:
+            if i not in present:
+                present.append(i)
+
+
+def _annotate(info, annotations, notes, replace):
+    '''See `annotate_rule`.'''
+    if replace:
+        if annotations is None:
+            raise ValueError("replace=True needs annotations. Use {} to "
+                             "remove all references.")
+        info.annotations = {}
+    _add_annotations(info, annotations or {})
+    if notes is not None:
+        info.notes = notes or None
+
+
 def _has_own_notes(info):
     '''Whether a `RuleInfo` has notes, other than the rule itself, which
     TabularQual writes as "Level 1: ...".'''
@@ -387,8 +408,7 @@ class BooleanNetworkModificationMixin():
         rule back to the original one undoes this.
 
         A warning is logged if there are references or notes to check, unless
-        `annotations` are given. To add references to a rule later, use
-        `update_node` with the same rule and `annotations`.
+        `annotations` are given. Use `annotate_rule` to correct them.
 
         This is a wrapper for pyboolnet.prime_implicants.create_variables.
         '''
@@ -426,8 +446,22 @@ class BooleanNetworkModificationMixin():
 
         return check
 
-    def _warn_rule_metadata(self, node_ids):
-        '''Warn that the metadata of changed rules should be checked.'''
+    def _warn_rule_metadata(self, node_ids=None):
+        '''Warn that the metadata of changed rules should be checked.
+
+        Parameters
+        ----------
+        node_ids : list of str, optional
+            The nodes with a changed rule. By default all that still have to
+            be checked, if any.
+        '''
+        if node_ids is None:
+            node_ids = [
+                node_id for node_id, node in self.nodes.items()
+                if node.rule_info and node.rule_info.needs_check
+                and not node.rule_info.annotations]
+            if not node_ids:
+                return
         lines = []
         for node_id in node_ids:
             info = self.nodes[node_id].rule_info
@@ -442,8 +476,9 @@ class BooleanNetworkModificationMixin():
             "Check the metadata of changed rules. It was written for the "
             "original rule, and may be wrong for the new one:\n%s\n"
             "The references are now in rule_info.original_annotations. Add "
-            "those that are right for the new rule with update_node(node, "
-            "rule, annotations={...}), and correct rule_info.notes.",
+            "those that are right for the new rule, and correct the notes, "
+            "with annotate_rule(node, annotations={...}, notes=...). If there "
+            "is nothing to add, use annotate_rule(node).",
             "\n".join(lines))
 
     @staticmethod
@@ -465,12 +500,11 @@ class BooleanNetworkModificationMixin():
             Whether there is metadata of the original rule to check. Not if
             `annotations` are given.
         '''
-        annotations = {qualifier: [ids] if isinstance(ids, str) else list(ids)
-                       for qualifier, ids in (annotations or {}).items()}
         info = node.rule_info
         if info is None:
             if annotations:
-                node.rule_info = RuleInfo(annotations=annotations)
+                node.rule_info = info = RuleInfo()
+                _add_annotations(info, annotations)
             return False
 
         changed = not _same_logic(node.rule, rule)
@@ -490,12 +524,81 @@ class BooleanNetworkModificationMixin():
                 info.annotations = {}
             info.change = None
 
-        for qualifier, ids in annotations.items():
-            present = info.annotations.setdefault(qualifier, [])
-            present.extend(i for i in ids if i not in present)
+            info.needs_check = info.modified and bool(
+                info.original_annotations or _has_own_notes(info))
 
-        return (changed and info.modified and not annotations
-                and bool(info.original_annotations or _has_own_notes(info)))
+        if annotations:
+            _add_annotations(info, annotations)
+            info.needs_check = False
+
+        return changed and info.needs_check
+
+    def annotate_node(self, node_id, annotations=None, notes=None,
+                      replace=False):
+        '''Add references to a node, or change its notes. These describe the
+        node itself, see `annotate_rule` for its rule.
+
+        Parameters
+        ----------
+        node_id : str
+            Identifier of the node.
+        annotations : dict, optional
+            References to add, as {qualifier: [identifier, ...]}, e.g.
+            ``{"is": ["uniprot:P49597"]}``.
+        notes : str, optional
+            New notes, instead of the present ones. ``""`` removes them.
+        replace : bool, optional
+            Replace all present references with `annotations`, instead of
+            adding to them. Default False.
+
+        Raises
+        ------
+        ValueError
+            If `node_id` is not in the network.
+        '''
+        if node_id not in self.nodes:
+            raise ValueError(f"{node_id} is not present in Network.")
+        _annotate(self.nodes[node_id], annotations, notes, replace)
+
+    def annotate_rule(self, node_id, annotations=None, notes=None,
+                      replace=False):
+        '''Add references to the rule of a node, or change its notes, without
+        changing the rule.
+
+        If the rule was changed before, this also marks its metadata as
+        checked, so that there is no warning in `to_sbmlqual`. With only
+        `node_id`, it does nothing else.
+
+        Parameters
+        ----------
+        node_id : str
+            Identifier of the node.
+        annotations : dict, optional
+            References to add, as {qualifier: [identifier, ...]}, e.g.
+            ``{"isDescribedBy": ["pubmed:123"]}``.
+        notes : str, optional
+            New notes, instead of the present ones. ``""`` removes them.
+        replace : bool, optional
+            Replace all present references with `annotations`, instead of
+            adding to them. The references of the original rule, if it was
+            changed, are kept. Default False.
+
+        Raises
+        ------
+        ValueError
+            If `node_id` is not in the network, or is an input, which has no
+            rule.
+        '''
+        if node_id not in self.nodes:
+            raise ValueError(f"{node_id} is not present in Network.")
+        node = self.nodes[node_id]
+        if node.rule_info is None:
+            if node.rule.strip() == node_id:
+                raise ValueError(f"{node_id} is an input and has no rule. Use "
+                                 "annotate_node for the node itself.")
+            node.rule_info = RuleInfo()
+        _annotate(node.rule_info, annotations, notes, replace)
+        node.rule_info.needs_check = False
 
     def find_by_annotation(self, identifier):
         '''Find nodes by a reference in the annotations of the node or its

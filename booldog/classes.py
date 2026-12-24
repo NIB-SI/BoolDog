@@ -32,6 +32,9 @@ class RuleInfo():
     '''The `annotations` of the original rule.'''
     change: Optional[str] = None
     '''How the rule was changed, if known, e.g. ``"fixed nodes: A=1"``.'''
+    needs_check: bool = False
+    '''Whether the rule was changed, and the user has not yet checked which
+    metadata is right for the new rule. See `BoolDogModel.annotate_rule`.'''
     sbml: dict = field(default_factory=dict, repr=False)
     '''Other parts of the SBML element, to write them back unchanged.'''
 

@@ -151,6 +151,7 @@ class SBMLMetadata:
             return info
         info.original_rule = original.get("rule")
         info.change = original.get("change")
+        info.needs_check = original.get("needsCheck") == "true"
         for reference in original:
             info.original_annotations.setdefault(
                 reference.get("qualifier"), []).append(reference.get("resource"))
@@ -276,6 +277,8 @@ class SBMLMetadata:
             f"the notes of {transition.getId()}")
 
         change = f" change={quoteattr(info.change)}" if info.change else ""
+        if info.needs_check:
+            change += ' needsCheck="true"'
         references = "".join(
             f"<booldog:reference qualifier={quoteattr(qualifier)} "
             f"resource={quoteattr(i)}/>"
@@ -1294,5 +1297,6 @@ def write_sbmlqual(model, outfile, **kwargs):
 
     require_optional("libsbml", extra="sbml")
 
+    model._warn_rule_metadata()
     writer = SBMLQualWriter(model)
     writer.write(outfile, **kwargs)

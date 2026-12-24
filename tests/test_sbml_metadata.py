@@ -188,6 +188,55 @@ class TestChangedRules(MetadataTestCase):
             self.info.annotations = {}               # only the rule in notes
             self.model.update_node("A", "C")
 
+    def test_warning_export(self):
+        """Until the rule is checked, also after reading the file again."""
+        self.model.update_node("A", "B")
+        with self.assertLogs("booldog", "WARNING") as logs:
+            read = self.round_trip(self.model)
+        self.assertIn(f"A: isDescribedBy {PMID}", logs.output[0])
+        with self.assertLogs("booldog", "WARNING"):
+            read = self.round_trip(read)
+        read.annotate_rule("A")
+        with self.assertNoLogs("booldog", "WARNING"):
+            self.round_trip(self.round_trip(read))
+        info = self.round_trip(read).nodes["A"].rule_info
+        self.assertEqual((info.original_annotations, info.annotations),
+                         ({"isDescribedBy": [PMID]}, {}))
+
+        self.model.annotate_rule("A", {"isDescribedBy": PMID})
+        with self.assertNoLogs("booldog", "WARNING"):
+            info = self.round_trip(self.model).nodes["A"].rule_info
+        self.assertEqual(info.annotations, {"isDescribedBy": [PMID]})
+        self.assertTrue(info.modified)
+
+    def test_annotate(self):
+        model, node = self.model, self.model.nodes["A"]
+        model.annotate_rule("A", {"isDescribedBy": [PMID, DOI], "is": "GO:1"})
+        self.assertEqual(self.info.annotations,
+                         {"isDescribedBy": [PMID, DOI], "is": ["GO:1"]})
+        self.assertFalse(self.info.modified)
+        self.assertEqual(node.annotations, {"is": [DOI]})
+        model.annotate_rule("A", {"is": [DOI]}, notes="new", replace=True)
+        self.assertEqual((self.info.annotations, self.info.notes),
+                         ({"is": [DOI]}, "new"))
+        model.annotate_rule("A", {}, notes="", replace=True)
+        self.assertEqual((self.info.annotations, self.info.notes), ({}, None))
+        model.annotate_node("A", {"is": PMID}, notes="node")
+        self.assertEqual((node.annotations, node.notes, node.rule),
+                         ({"is": [DOI, PMID]}, "node", "B & C"))
+        self.assertEqual(model.modifications, [])
+
+        model.add_node("N", "A | B")
+        model.annotate_rule("N", {"is": [DOI]})
+        self.assertEqual(self.round_trip(model).nodes["N"].rule_info.annotations,
+                         {"is": [DOI]})
+        for function, args in ((model.annotate_rule, ("B", {"is": [DOI]})),
+                               (model.annotate_rule, ("X",)),
+                               (model.annotate_node, ("X",)),
+                               (model.annotate_node, ("A", None, None, True))):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                function(*args)
+
     def test_warning_fix_nodes(self):
         """One warning, and not for nodes that are removed."""
         self.model.nodes["C"].rule_info = RuleInfo(annotations={"is": [DOI]})
