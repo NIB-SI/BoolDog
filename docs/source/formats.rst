@@ -110,56 +110,11 @@ TabularQual is supported by internally converting the TabularQaul spreadsheet to
 and parsing the SBML-qual file to extract the relevant information.
 
 Metadata
-~~~~~~~~
+--------
 
-Annotations, notes, compartments and levels are read from SBML-qual, and
-written by :py:meth:`~booldog.BoolDogModel.to_sbmlqual`. The metadata of a node
-is separate from the metadata of its rule (the *transition* in SBML-qual):
-
-.. code:: python
-
-   node = model.nodes["PP2C"]
-   node.annotations            # {"is": ["https://identifiers.org/..."]}
-   node.rule_info.annotations  # {"isDescribedBy": ["https://identifiers.org/pubmed:..."]}
-
-   model.find_by_annotation("pubmed:1234567")  # {"PP2C": ["rule"]}
-
-References of a rule do not describe a new rule. If a rule is changed (with
-``update_node``, ``modify_network`` or ``fix_nodes``), and not only written in
-another way, they are kept as references of the original rule, and there is a
-warning. BoolDog can't know which references also support the new rule, so check
-them and the notes, and add the ones that are right:
-
-.. code:: python
-
-   model.update_node("PP2C", "PP2C_p & !PYL")
-   model.annotate_rule("PP2C", {"isDescribedBy": ["pubmed:1234567"]})
-
-   # or together
-   model.update_node("PP2C", "PP2C_p & !PYL",
-                     annotations={"isDescribedBy": ["pubmed:1234567"]})
-
-   node.rule_info.modified              # True
-   node.rule_info.original_rule
-   node.rule_info.original_annotations
-
-If none of the references are right, ``model.annotate_rule("PP2C")`` marks the
-rule as checked. Rules that are not checked give a warning again in
-``to_sbmlqual``.
-
-``annotate_rule`` and ``annotate_node`` can be used at any time, also if the
-rule was not changed. They add references, or replace them with
-``replace=True``, and can change the notes:
-
-.. code:: python
-
-   model.annotate_node("PP2C", {"isVersionOf": ["GO:0004722"]})
-   model.annotate_rule("PP2C", {"isDescribedBy": ["pubmed:1234567"]},
-                       notes="Only in guard cells", replace=True)
-
-In SBML-qual, a changed rule has a note with the original rule and its
-references. They are also kept in an annotation of BoolDog, so that they are
-there when BoolDog reads the file again.
+Annotations, notes, compartments and levels are read from SBML-qual and
+TabularQual, and written by :py:meth:`~booldog.BoolDogModel.to_sbmlqual`. See
+:ref:`annotations` for how to use and change them.
 
 Only one transition per node is supported. If there are more, the last one is
 used, with a warning.

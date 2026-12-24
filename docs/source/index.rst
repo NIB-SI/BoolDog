@@ -25,7 +25,7 @@ Key features include:
 - **Model import and export:** supports BoolNet, SBML-qual, TabularQual, GraphML, SIF, and native Python formats
 - **Network-to-Boolean conversion:** automatic transformation of regulatory networks into Boolean models
 - **Visualisation:** built in model visualisation in Cytoscape, further visualisation supported through interoperability with NetworkX and igraph
-- **Model modification:** add, remove, or update nodes and rules inplace
+- **Model modification:** add, remove, or update nodes and rules inplace, fix nodes to constant values, and annotate nodes and rules
 - **Boolean analysis** synchronous simulation, state transition graphs, attractor and steady-state analysis via `PyBoolNet <https://github.com/hklarner/pyboolnet>`_
 - **Boolean dynamics animation:** generate animated GIFs of Boolean simulations using Cytoscape as a layout engine, allowing custom network layouts and visual styles
 - **Semi-quantitative ODE transformation:** conversion of Boolean logic into continuous ODE systems using the SQUAD and normalised Hill cube (ODEfy) schemes
@@ -38,6 +38,7 @@ Key features include:
    installation
    example
    formats
+   modifications
    misc
 
 Citation
