@@ -89,13 +89,18 @@ Silicon macOS runners
 where Rosetta 2 is present and ``BNetToPrime`` instantiation works
 correctly.
 
+Rosetta 2 is not enough for everything: ``BoolDogModel.steady_states()``
+still fails on Apple Silicon, with the message ``call to gringo and / or clasp
+failed``. To compute steady states, use BoolDog on Linux or Windows, for
+example in Google Colab.
+
 If you see ``OSError: [Errno 86] Bad CPU type in executable`` as soon as
 you instantiate a ``BoolDogModel``, Rosetta 2 is most likely not installed
 on your Mac. Per Apple's documentation linked above, it isn't
 preinstalled, and normally only installs itself the first time you
 *interactively* open an Intel-based app and accept the install prompt,
 which never fires for a binary invoked via Python's ``subprocess``.
-Installing it manually from a Terminal should resolve this:
+Installing it manually from a Terminal should resolve this error:
 
 .. code-block:: bash
 

@@ -31,9 +31,10 @@ jobs:
         python-version: ["3.12", "3.13"]
 
     runs-on: ${{ matrix.os }}
-    # macos-latest is Apple Silicon; pyboolnet ships an Intel-only binary
-    # that crashes on any model instantiation there (NIB-SI/BoolDog#6).
-    # Not fixable in this repo - kept for visibility, not as a hard gate.
+    # macos-latest is Apple Silicon; pyboolnet ships Intel-only binaries.
+    # Models load there (the runners have Rosetta 2, see NIB-SI/BoolDog#6),
+    # but steady_states() fails in pyboolnet's call to gringo and clasp.
+    # Kept for visibility, not as a hard gate.
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
 
     steps:
