@@ -37,6 +37,14 @@ def _same_logic(rule, other):
     return primes["rule"] == primes["other"]
 
 
+def _has_own_notes(info):
+    '''Whether a `RuleInfo` has notes, other than the rule itself, which
+    TabularQual writes as "Level 1: ...".'''
+    notes = re.sub(r"<p[^>]*>Level \d+:.*?</p>", "", info.notes or "",
+                   flags=re.DOTALL)
+    return bool(re.sub(r"<[^>]*>", "", notes).strip())
+
+
 class ModificationTypes(ExtendedEnum):
     '''Types of modifications to the Boolean network.
 
@@ -378,7 +386,24 @@ class BooleanNetworkModificationMixin():
         there as such, and are written as such by `to_sbmlqual`. Changing the
         rule back to the original one undoes this.
 
+        A warning is logged if there are references or notes to check, unless
+        `annotations` are given. To add references to a rule later, use
+        `update_node` with the same rule and `annotations`.
+
         This is a wrapper for pyboolnet.prime_implicants.create_variables.
+        '''
+        if self._change_rule(node_id, rule, modification_type, annotations):
+            self._warn_rule_metadata([node_id])
+
+    def _change_rule(self, node_id, rule,
+                     modification_type=ModificationTypes.UPDATE,
+                     annotations=None):
+        '''Does the work of `update_node`, without the warning about metadata.
+
+        Returns
+        -------
+        bool
+            Whether the user should check the metadata of the rule.
         '''
         if node_id not in self.nodes:
             raise ValueError(f"{node_id} is not present in Network. To add a new node, use add_node().")
@@ -386,18 +411,40 @@ class BooleanNetworkModificationMixin():
         if self.nodes[node_id].rule == rule:
             if annotations:
                 self._update_rule_info(self.nodes[node_id], rule, annotations)
-                return
+                return False
             logger.warning("Rule for node '%s' is already '%s'. No update performed.", node_id, rule)
-            return
+            return False
 
         create_variables(self.primes, {node_id: rule})
 
-        self._update_rule_info(self.nodes[node_id], rule, annotations)
+        check = self._update_rule_info(self.nodes[node_id], rule, annotations)
         self.nodes[node_id].rule = rule
 
         self._update_model_object(uncache_primes=False) # create_variables already updated primes
 
         self._track_network_modifications(modification_type, node_id, rule=rule)
+
+        return check
+
+    def _warn_rule_metadata(self, node_ids):
+        '''Warn that the metadata of changed rules should be checked.'''
+        lines = []
+        for node_id in node_ids:
+            info = self.nodes[node_id].rule_info
+            parts = [f"{qualifier} {', '.join(ids)}"
+                     for qualifier, ids in info.original_annotations.items()]
+            if _has_own_notes(info):
+                parts.append("notes")
+            lines.append(f"  {node_id}: {'; '.join(parts)}")
+        if len(lines) > 10:
+            lines[10:] = [f"  and {len(lines) - 10} more"]
+        logger.warning(
+            "Check the metadata of changed rules. It was written for the "
+            "original rule, and may be wrong for the new one:\n%s\n"
+            "The references are now in rule_info.original_annotations. Add "
+            "those that are right for the new rule with update_node(node, "
+            "rule, annotations={...}), and correct rule_info.notes.",
+            "\n".join(lines))
 
     @staticmethod
     def _update_rule_info(node, rule, annotations=None):
@@ -411,6 +458,12 @@ class BooleanNetworkModificationMixin():
             The new rule.
         annotations : dict, optional
             References for the new rule.
+
+        Returns
+        -------
+        bool
+            Whether there is metadata of the original rule to check. Not if
+            `annotations` are given.
         '''
         annotations = {qualifier: [ids] if isinstance(ids, str) else list(ids)
                        for qualifier, ids in (annotations or {}).items()}
@@ -418,9 +471,10 @@ class BooleanNetworkModificationMixin():
         if info is None:
             if annotations:
                 node.rule_info = RuleInfo(annotations=annotations)
-            return
+            return False
 
-        if not _same_logic(node.rule, rule):
+        changed = not _same_logic(node.rule, rule)
+        if changed:
             if not info.modified:
                 info.original_rule = node.rule
                 info.original_annotations = info.annotations
@@ -439,6 +493,9 @@ class BooleanNetworkModificationMixin():
         for qualifier, ids in annotations.items():
             present = info.annotations.setdefault(qualifier, [])
             present.extend(i for i in ids if i not in present)
+
+        return (changed and info.modified and not annotations
+                and bool(info.original_annotations or _has_own_notes(info)))
 
     def find_by_annotation(self, identifier):
         '''Find nodes by a reference in the annotations of the node or its
@@ -544,11 +601,13 @@ class BooleanNetworkModificationMixin():
                 {node_id: after[node_id] for node_id in self.nodes
                  if node_id not in values and uses_constant(node_id)}))
 
+        check = []
         for node_id, rule in rules.items():
             if model.nodes[node_id].rule != rule:
                 logger.info("Rule of %s: '%s' -> '%s'", node_id,
                             model.nodes[node_id].rule, rule)
-                model.update_node(node_id, rule)
+                if model._change_rule(node_id, rule):
+                    check.append(node_id)
                 info = model.nodes[node_id].rule_info
                 if info is not None and info.modified:
                     info.change = "fixed nodes: " + ", ".join(
@@ -562,5 +621,9 @@ class BooleanNetworkModificationMixin():
             if constants:
                 logger.info("Removed constant nodes: %s", ", ".join(constants))
                 model.remove_nodes(constants)
+
+        check = [node_id for node_id in check if node_id in model.nodes]
+        if check:
+            model._warn_rule_metadata(check)
 
         return model

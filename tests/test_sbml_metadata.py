@@ -169,6 +169,35 @@ class TestChangedRules(MetadataTestCase):
         # not as a normal reference
         self.assertNotIn(f'rdf:resource="{PMID}"', text)
 
+    def test_warning(self):
+        """The user should check the metadata of a changed rule."""
+        self.info.notes = "from a paper"
+        with self.assertLogs("booldog", "WARNING") as logs:
+            self.model.update_node("A", "B")
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(f"A: isDescribedBy {PMID}; notes", logs.output[0])
+
+        self.model.nodes["C"].rule_info = RuleInfo(annotations={"is": [DOI]})
+        self.info.notes = '<p xmlns="http://www.w3.org/1999/xhtml">Level 1: B</p>'
+        with self.assertNoLogs("booldog", "WARNING"):
+            self.model.update_node("A", "B", annotations={"is": [DOI]})
+            self.model.update_node("A", "B & C")     # back to the original
+            self.model.update_node("A", "C & B")     # same logic
+            self.model.update_node("B", "!B")        # no metadata
+            self.model.update_node("C", "!C", annotations={"is": [PMID]})
+            self.info.annotations = {}               # only the rule in notes
+            self.model.update_node("A", "C")
+
+    def test_warning_fix_nodes(self):
+        """One warning, and not for nodes that are removed."""
+        self.model.nodes["C"].rule_info = RuleInfo(annotations={"is": [DOI]})
+        for remove in (False, True):
+            with self.assertLogs("booldog", "WARNING") as logs:
+                self.model.fix_nodes({"C": 1}, remove=remove)
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn(f"  A: isDescribedBy {PMID}", logs.output[0])
+            self.assertEqual("  C: " in logs.output[0], not remove)
+
     def test_same_logic_is_not_a_change(self):
         for rule in ("C & B", "!(!B | !C)", "(B & C) | (C & B & !C)"):
             self.model.update_node("A", rule)

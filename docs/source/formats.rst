@@ -126,8 +126,9 @@ is separate from the metadata of its rule (the *transition* in SBML-qual):
 
 References of a rule do not describe a new rule. If a rule is changed (with
 ``update_node``, ``modify_network`` or ``fix_nodes``), and not only written in
-another way, they are kept as references of the original rule. The new rule can
-have its own references:
+another way, they are kept as references of the original rule, and there is a
+warning. BoolDog can't know which references also support the new rule, so check
+them and the notes, and add the ones that are right:
 
 .. code:: python
 
